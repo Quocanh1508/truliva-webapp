@@ -2236,9 +2236,6 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
 
     const updateData: any = {};
     const changes: any[] = [];
-    // Lệnh đẩy kho sang Pancake POS được chạy SAU khi lưu DB, để cờ FAILED (nếu lỗi) không bị
-    // lần update chính ghi đè thành SUCCESS -> retry scheduler mới đẩy lại được kho.
-    let pendingWarehouseSync: (() => void) | null = null;
 
     if (effectiveWarehouseId !== undefined && effectiveWarehouseId !== oldOrder.warehouseId) {
       const apiKey = process.env.PANCAKE_API_KEY;
@@ -2284,25 +2281,23 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
             warehouseId: effectiveWarehouseId
           });
         } else {
-          // Chạy đồng bộ kho sang Pancake POS bất đồng bộ ở background (non-blocking) để phản hồi tức thì cho Webapp
-          pendingWarehouseSync = () => {
-            logger.info('Syncing warehouse change to Pancake POS (background)', {
+          // Đổi kho trên POS TRƯỚC khi lưu: POS từ chối (vd thiếu tồn) thì không lưu gì, tránh Truliva và POS lệch kho.
+          // Đơn có combo phải gửi kèm items, nếu không POS nhân đôi dòng thành phần (xem pancakeWarehouseSync.ts)
+          try {
+            await syncOrderWarehouseToPancake(oldOrder.pancakeOrderId, String(effectiveWarehouseId));
+          } catch (err: any) {
+            const posMsg = err.response?.data?.message || err.message;
+            logger.warn('Rejected warehouse change: Pancake POS refused', {
+              orderId: id,
               pancakeOrderId: oldOrder.pancakeOrderId,
-              warehouseId: effectiveWarehouseId
+              warehouseId: effectiveWarehouseId,
+              error: posMsg
             });
-            // Đơn có combo phải gửi kèm items, nếu không POS nhân đôi dòng thành phần (xem pancakeWarehouseSync.ts)
-            syncOrderWarehouseToPancake(oldOrder.pancakeOrderId, String(effectiveWarehouseId)).catch(err => {
-              logger.error('Failed to sync warehouse update to Pancake POS API in background', {
-                orderId: id,
-                pancakeOrderId: oldOrder.pancakeOrderId,
-                error: err.response?.data?.message || err.message
-              });
-              prisma.order.update({
-                where: { id },
-                data: { pancakeSyncStatus: 'FAILED' }
-              }).catch(() => {});
+            res.status(400).json({
+              error: `Không đổi được sang "${warehouseName}" trên Pancake POS: ${posMsg}. Đơn chưa được lưu, vui lòng chọn kho khác.`
             });
-          };
+            return;
+          }
         }
       } else {
         logger.info('Bypassed syncing warehouse change to Pancake POS (manual order or already matching POS warehouse)', {
@@ -2574,10 +2569,6 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
         }
       }
     });
-
-    if (pendingWarehouseSync) {
-      (pendingWarehouseSync as () => void)();
-    }
 
     await enrichOrderItemsWithImages([order]);
 
@@ -2878,7 +2869,6 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
     for (const oldOrder of oldOrders) {
       const updateData: any = {};
       const changes: any[] = [];
-      let pendingWarehouseSync: (() => void) | null = null;
 
       // Main Station (optional)
       if (mainStationId && mainStationId !== oldOrder.mainStationId) {
@@ -2951,12 +2941,8 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
           Boolean(oldPosWhId && String(oldPosWhId) === String(warehouseId)) ||
           Boolean(oldPosWhName && warehouseName && oldPosWhName.trim() === warehouseName.trim());
 
-        updateData.warehouseId = warehouseId;
-        updateData.warehouseInfo = { id: warehouseId, name: warehouseName };
-
-        changes.push({ field: 'warehouseId', from: oldOrder.warehouseId, to: warehouseId });
-        changes.push({ field: 'warehouseInfo', from: oldOrder.warehouseInfo, to: updateData.warehouseInfo });
-
+        // Đổi kho trên POS trước; POS từ chối thì đơn này giữ kho cũ (các thay đổi khác vẫn lưu) và báo cảnh báo.
+        let posAccepted = true;
         if (shouldSyncWarehouseToPancake && warehouseId && apiKey && !isAlreadySameWarehouseOnPos) {
           if (isSandboxEnvironment()) {
             logSandboxBlockedAction('syncWarehouseChangeToPancake (bulkAssignOrders)', {
@@ -2964,21 +2950,27 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
               warehouseId
             });
           } else {
-            // Chạy SAU khi lưu DB để cờ FAILED không bị lần update chính ghi đè
-            pendingWarehouseSync = () => {
-              syncOrderWarehouseToPancake(oldOrder.pancakeOrderId, String(warehouseId)).catch(err => {
-                logger.error('Failed to sync warehouse in bulk assign (background)', {
-                  orderId: oldOrder.id,
-                  pancakeOrderId: oldOrder.pancakeOrderId,
-                  error: err.response?.data?.message || err.message
-                });
-                prisma.order.update({
-                  where: { id: oldOrder.id },
-                  data: { pancakeSyncStatus: 'FAILED' }
-                }).catch(() => {});
+            try {
+              await syncOrderWarehouseToPancake(oldOrder.pancakeOrderId, String(warehouseId));
+            } catch (err: any) {
+              posAccepted = false;
+              const posMsg = err.response?.data?.message || err.message;
+              logger.warn('Bulk assign: Pancake POS refused warehouse change, kept old warehouse', {
+                orderId: oldOrder.id,
+                pancakeOrderId: oldOrder.pancakeOrderId,
+                warehouseId,
+                error: posMsg
               });
-            };
+              warnings.push(`Đơn #${oldOrder.pancakeOrderId}: không đổi được sang "${warehouseName}" trên Pancake POS (${posMsg}), đơn giữ kho cũ.`);
+            }
           }
+        }
+
+        if (posAccepted) {
+          updateData.warehouseId = warehouseId;
+          updateData.warehouseInfo = { id: warehouseId, name: warehouseName };
+          changes.push({ field: 'warehouseId', from: oldOrder.warehouseId, to: warehouseId });
+          changes.push({ field: 'warehouseInfo', from: oldOrder.warehouseInfo, to: updateData.warehouseInfo });
         }
       }
 
@@ -3000,10 +2992,6 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
           where: { id: oldOrder.id },
           data: updateData,
         });
-
-        if (pendingWarehouseSync) {
-          (pendingWarehouseSync as () => void)();
-        }
 
         // Local inventory sync logic (non-blocking, reuse oldOrder.items since bulk assign doesn't change items)
         const orderItemsSnapshot = oldOrder.items.map(item => ({
