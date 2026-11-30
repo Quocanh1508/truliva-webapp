@@ -545,7 +545,6 @@ export default function OrderList() {
   const [isAssignProductSelectOpen, setIsAssignProductSelectOpen] = useState(false);
   const [isAssignModalExpanded, setIsAssignModalExpanded] = useState(false);
   const [isSubmittingAssign, setIsSubmittingAssign] = useState(false);
-  const lastInventoryFetchAtRef = useRef<number>(0);
   const isAssignModalWide = isAssignProductSelectOpen || isAssignModalExpanded;
   const skipFetchRef = useRef(false);
 
@@ -1710,32 +1709,30 @@ export default function OrderList() {
     };
 
     // Nếu đã có sẵn danh sách kho trong state, áp dụng ngay để UI không bị trễ
-    const now = Date.now();
-    const isInventoryFresh = warehouses.length > 0 && productsStock.length > 0 && (now - lastInventoryFetchAtRef.current < 60000);
-    if (warehouses.length > 0) {
+    const hadWarehouses = warehouses.length > 0;
+    if (hadWarehouses) {
       applyWarehouseSelection(order, warehouses);
     }
 
-    if (!isInventoryFresh) {
-      if (warehouses.length === 0) {
-        setLoadingInventory(true);
-      }
-      fetchApi('/inventory/stock')
-        .then(invData => {
-          const whs = invData.warehouses || [];
-          const prods = invData.products || [];
-          setWarehouses(whs);
-          setProductsStock(prods);
-          lastInventoryFetchAtRef.current = Date.now();
-          applyWarehouseSelection(order, whs);
-        })
-        .catch(err => {
-          console.error('Failed to load inventory stock info', err);
-        })
-        .finally(() => {
-          setLoadingInventory(false);
-        });
-    }
+    // Mỗi lần mở popup đều lấy tồn kho trực tiếp từ POS (live=1): số cũ dù chỉ vài chục giây
+    // vẫn làm điều phối chọn kho KTV đã hết hàng khi giao nhiều đơn liên tiếp.
+    setLoadingInventory(true);
+    fetchApi('/inventory/stock?live=1')
+      .then(invData => {
+        const whs = invData.warehouses || [];
+        const prods = invData.products || [];
+        setWarehouses(whs);
+        setProductsStock(prods);
+        // Đã áp kho ở trên: không áp lại, tránh đè lựa chọn người dùng vừa đổi
+        if (hadWarehouses) return;
+        applyWarehouseSelection(order, whs);
+      })
+      .catch(err => {
+        console.error('Failed to load inventory stock info', err);
+      })
+      .finally(() => {
+        setLoadingInventory(false);
+      });
 
     // Làm mới thông tin chi tiết đơn ngầm ở background (không chặn việc mở modal)
     fetchApi(`/orders/${initialOrder.id}`)
