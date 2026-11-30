@@ -62,6 +62,11 @@ export async function syncOrderWarehouseToPancake(pancakeOrderId: number, wareho
     if (!hasComposite) {
       const res = await axios.patch(url, { warehouse_id: warehouseId }, { ...reqConfig, timeout: 10000 });
       assertSuccess(res);
+      // POS trả success nhưng không đổi kho với đơn đã giao/đã hủy; không kiểm tra thì retry tưởng xong
+      // rồi đẩy tiếp sản phẩm + trạng thái, webhook lại báo lệch kho -> lặp vô hạn (sự cố 30/11/2026).
+      if (String((await fetchOrder()).warehouse_id || '') !== String(warehouseId)) {
+        throw new Error('Pancake POS báo thành công nhưng kho của đơn chưa đổi');
+      }
       logger.info('Synced warehouse change to Pancake POS', { pancakeOrderId, warehouseId, mode: 'warehouse_only' });
       return;
     }
