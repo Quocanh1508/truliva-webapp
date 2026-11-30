@@ -54,6 +54,32 @@ export async function fetchPancakeWarehouses(forceRefresh = false): Promise<any[
 }
 
 /**
+ * Tồn kho theo kho của mọi variation, đọc trực tiếp từ Pancake POS (~2 request, POS có ~150 variation).
+ * Trả về Map<pancakeProductId, variations_warehouses>, hoặc null nếu POS lỗi (khi đó dùng bản sao trong DB).
+ */
+async function fetchLiveVariationWarehouses(): Promise<Map<string, any[]> | null> {
+  const apiKey = process.env.PANCAKE_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const map = new Map<string, any[]>();
+    for (let page = 1; page <= 20; page++) {
+      const r = await axios.get(`${PANCAKE_API_BASE}/api/v1/shops/${SHOP_ID}/products/variations`, {
+        params: { api_key: apiKey, page_size: 100, page },
+        timeout: 10000
+      });
+      if (!r.data?.success) throw new Error(r.data?.message || 'POS trả về không thành công');
+      const items: any[] = r.data.data || [];
+      for (const v of items) if (v?.id) map.set(String(v.id), v.variations_warehouses || []);
+      if (items.length === 0 || page >= (r.data.total_pages || 1)) break;
+    }
+    return map;
+  } catch (error: any) {
+    logger.warn('Live stock fetch from Pancake POS failed, falling back to DB copy', { error: error.message });
+    return null;
+  }
+}
+
+/**
  * GET /api/inventory/warehouses
  * Lấy danh sách toàn bộ các kho hàng đang có trên Pancake
  */
@@ -74,20 +100,23 @@ router.get('/stock', async (req: Request, res: Response): Promise<void> => {
   try {
     const role = req.user?.role;
     const isCoordinatorOrAdmin = role === 'ADMIN' || role === 'DEV' || role === 'COORDINATOR';
+    // ?live=1 (popup phân bổ): lấy tồn kho trực tiếp từ POS thay vì bản sao đồng bộ 30 phút/lần
+    const wantLive = req.query.live === '1' && isCoordinatorOrAdmin;
 
     // 1 & 2. Lấy danh sách kho (từ cache) và sản phẩm ACTIVE song song
-    const [warehouses, dbProducts] = await Promise.all([
+    const [warehouses, dbProducts, liveStock] = await Promise.all([
       fetchPancakeWarehouses(),
       prisma.product.findMany({
         where: { isActive: true },
         orderBy: { name: 'asc' }
-      })
+      }),
+      wantLive ? fetchLiveVariationWarehouses() : Promise.resolve(null)
     ]);
 
     // 3. Chuẩn bị dữ liệu trả về
     const productsData = dbProducts.map((p) => {
       const rawData = (p.rawData as any) || {};
-      const vwList = rawData.variations_warehouses || [];
+      const vwList = liveStock?.get(String(p.pancakeProductId)) || rawData.variations_warehouses || [];
       
       // Ánh xạ tồn kho của từng kho
       const stocks: Record<string, number> = {};
@@ -131,7 +160,8 @@ router.get('/stock', async (req: Request, res: Response): Promise<void> => {
         phone: w.phone_number
       })),
       products: productsData,
-      comboMappings: getComboMappingsForInventory()
+      comboMappings: getComboMappingsForInventory(),
+      stockSource: liveStock ? 'live' : 'db'
     });
 
   } catch (error: any) {
