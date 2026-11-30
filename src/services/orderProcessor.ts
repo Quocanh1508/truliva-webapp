@@ -694,6 +694,15 @@ export async function syncOrderStatusToPancake(pancakeOrderId: number, adminStat
         });
         return 'SUCCESS';
       }
+
+      // POS đã ở trạng thái hoàn thành (3 Đã nhận / 16 Đã thu tiền): không đẩy lại 3, tránh kéo "Đã thu tiền" về "Đã nhận".
+      if (existing?.statusCode === 3 || existing?.statusCode === 16) {
+        logger.info('Bypassed syncing hoàn thành to Pancake POS: POS order already completed', {
+          pancakeOrderId,
+          statusCode: existing.statusCode
+        });
+        return 'SUCCESS';
+      }
     } catch (checkErr: any) {
       logger.warn('Failed to check existing order status before syncing to Pancake', { pancakeOrderId, error: checkErr.message });
     }
