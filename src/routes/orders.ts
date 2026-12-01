@@ -16,6 +16,8 @@ import {
   updateOrder,
   syncSingleOrder
 } from '../controllers/orderController';
+import { suggestSmartKtv } from '../services/smartDispatchService';
+import logger from '../utils/logger';
 
 const router = Router();
 
@@ -28,6 +30,15 @@ router.get('/export', requirePermission('ORDER_EXPORT_EXCEL'), exportOrdersExcel
 router.get('/filter-options', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getFilterOptions);
 router.get('/filters-data', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getFilterOptions);
 router.get('/customers/search', requirePermission('ORDER_VIEW', 'ORDER_CREATE'), searchCustomers);
+router.post('/smart-suggest', requirePermission('ORDER_SMART_SUGGEST_KTV', 'ORDER_ASSIGN_KTV'), async (req, res) => {
+  try {
+    const result = await suggestSmartKtv(req.body || {});
+    res.json(result);
+  } catch (error: any) {
+    logger.error('Smart KTV suggest error', { error: error.message });
+    res.status(500).json({ error: 'Lỗi gợi ý KTV thông minh' });
+  }
+});
 router.post('/sync', syncOrders);
 router.patch('/bulk/assign', bulkAssignOrders);
 router.patch('/bulk/cancel', bulkCancelOrders);
