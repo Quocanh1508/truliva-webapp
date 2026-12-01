@@ -1,151 +1,87 @@
-# Tài liệu Luồng Khấu trừ Hàng tồn kho - Hệ thống Truliva
+# Luồng trừ hàng tồn kho - Hệ thống Truliva
 
-Tài liệu này trình bày chi tiết luồng xử lý và các quy tắc nghiệp vụ liên quan đến việc trừ kho hoặc hoàn kho của sản phẩm tại hệ thống **Truliva Webapp**, bao gồm cả cơ chế đồng bộ với **Pancake POS** và điều chỉnh kho cục bộ (Local DB).
-
----
-
-## 1. Tổng quan cấu trúc quản lý kho
-
-Hệ thống Truliva quản lý hàng tồn kho song song ở hai cấp độ:
-
-1. **Kho trên Pancake POS (External)**:
-   - Quản lý thực tế trên hệ thống Pancake POS. Khi đơn hàng có chỉ định kho xuất (`warehouse_id`) và được đồng bộ lên Pancake, Pancake POS sẽ tự động xử lý tăng/giảm tồn kho của họ.
-2. **Kho cục bộ Truliva (Internal DB)**:
-   - Lưu trữ trong cơ sở dữ liệu Truliva (Bảng `Product`, cụ thể là thuộc tính `variations_warehouses` trong trường `rawData`).
-   - Tồn kho cục bộ được chia làm 2 loại chỉ số:
-     - **Tồn có thể bán (Available Stock - `remain_quantity`)**: Tồn kho thực tế trừ đi lượng hàng đang bị giữ (hold) bởi các đơn hàng đang xử lý.
-     - **Tồn thực tế (Actual Stock - `actual_remain_quantity`)**: Số lượng sản phẩm vật lý thực tế đang nằm trong kho.
+Tài liệu này mô tả ai trừ kho, khi nào trừ, và Truliva lấy số tồn kho từ đâu. Cập nhật 30/11/2026.
 
 ---
 
-## 2. Phân loại Trạng thái Đơn hàng & Tác động Kho cục bộ
+## 1. Nguyên tắc
 
-Hàm xử lý tồn kho chính của hệ thống là `syncOrderInventoryState` (nằm trong `src/services/inventoryService.ts`). Cơ chế hoạt động dựa trên trạng thái quản trị của đơn hàng (`adminStatus`):
+- **Pancake POS là nơi duy nhất trừ kho.** Truliva không có sổ tồn kho riêng và không tự cộng/trừ tồn kho.
+- **Truliva chỉ lưu bản sao tồn kho của POS** trong bảng `products` (`rawData.variations_warehouses`, mỗi kho có `remain_quantity` = Có thể bán, `actual_remain_quantity` = Tồn thực tế). Bản sao được cập nhật bằng:
+  1. Webhook `variations_warehouses` của Pancake: mỗi khi tồn kho một sản phẩm ở một kho đổi trên POS, Truliva ghi số mới (`handleOrderStockUpdateEvent` trong `src/services/eventRouter.ts`).
+  2. Đồng bộ toàn bộ sản phẩm định kỳ (`productSyncScheduler`): 30 phút/lần trong giờ hành chính (8h-18h), 2 tiếng/lần ngoài giờ. Lần đồng bộ này ghi đè toàn bộ bản sao bằng số của POS (`src/scripts/syncProducts.ts`).
+  3. Nút **Đồng bộ sản phẩm** trên webapp (`POST /api/inventory/sync`), chạy giống mục 2.
+- **Popup phân bổ đơn** đọc tồn kho trực tiếp từ POS mỗi lần mở (`GET /api/inventory/stock?live=1`, chỉ ADMIN/DEV/COORDINATOR). Nếu POS lỗi thì dùng bản sao. Các màn hình khác đọc bản sao.
 
-### A. Phân nhóm trạng thái đơn hàng:
-*   **Trạng thái Hoạt động (Active Statuses - Giữ hàng)**:
-    - Bao gồm: `'chờ xử lý'`, `'chờ duyệt'`, `'đang thực hiện'`, `'đang hoàn'`, `'đã hoàn'`, `'đang đổi'`, `'đã đổi'`, `'hoàn một phần'`.
-    - *Bất kỳ trạng thái nào KHÔNG phải là `'hoàn thành'` và `'hủy đơn'` đều được coi là Active.*
-*   **Trạng thái Hoàn thành (Completed Status - Trừ kho thực tế)**:
-    - Chỉ bao gồm: `'hoàn thành'`.
-*   **Trạng thái Hủy (Cancelled Status - Không tác động kho)**:
-    - Chỉ bao gồm: `'hủy đơn'`.
-
-### B. Quy tắc Điều chỉnh Tồn kho cục bộ:
-Khi một đơn hàng thay đổi trạng thái từ **Trạng thái Cũ** sang **Trạng thái Mới**, hệ thống sẽ thực hiện theo 2 bước liên tiếp:
-
-#### Bước 1: Đảo ngược ảnh hưởng của trạng thái cũ (Revert Old State)
-*   Nếu trạng thái cũ là **Active** và đơn hàng có kho (`warehouseId`): Hoàn trả lại số lượng sản phẩm vào **Tồn có thể bán** (`availableStock += quantity`).
-*   Nếu trạng thái cũ là **Completed** và đơn hàng có kho (`warehouseId`): Hoàn trả lại số lượng sản phẩm vào **Tồn thực tế** (`totalStock += quantity`).
-*   Nếu trạng thái cũ là **Cancelled** (hoặc đơn mới tạo không có trạng thái cũ): Không cần hoàn trả gì.
-
-#### Bước 2: Áp dụng ảnh hưởng của trạng thái mới (Apply New State)
-*   Nếu trạng thái mới là **Active** và đơn hàng có kho (`warehouseId`): Khấu trừ sản phẩm khỏi **Tồn có thể bán** để giữ hàng (`availableStock -= quantity`).
-*   Nếu trạng thái mới là **Completed** và đơn hàng có kho (`warehouseId`): Khấu trừ sản phẩm khỏi **Tồn thực tế** (`totalStock -= quantity`).
-*   Nếu trạng thái mới là **Cancelled** (hoặc không gán kho): Không thực hiện khấu trừ.
+> Trước 30/11/2026, Truliva có tự cộng/trừ trên bản sao (`syncOrderInventoryState` / `adjustLocalStock`) cho đơn tự tạo, đơn Lắp đặt và đơn không có sản phẩm. Phần này đã bị xoá: các con số đó bị webhook hoặc lần đồng bộ kế tiếp ghi đè sau tối đa 30 phút, nên chỉ là trừ tạm và làm số trên Truliva lệch POS trong khoảng đó.
 
 ---
 
-## 3. Luồng Đồng bộ Kho sang Pancake POS (`shouldSyncWarehouseToPancake`)
+## 2. Đơn nào bị trừ kho
 
-Khi người dùng (Admin/Điều phối) thay đổi Kho xuất hàng (`warehouseId`) của đơn hàng trên Truliva Webapp, hệ thống cần gửi yêu cầu cập nhật `warehouse_id` sang Pancake POS để Pancake POS tự khấu trừ kho bên phía họ.
+| Loại đơn | POS trừ kho? | Ghi chú |
+|---|---|---|
+| Đơn từ Pancake POS (`pancakeOrderId > 0`), mọi loại công việc | Có, theo sản phẩm của đơn trên POS | Trừ ở kho của đơn trên POS khi đơn được giao/hoàn thành trên POS. Đơn trên POS không có sản phẩm thì không có gì để trừ. Truliva đẩy kho, sản phẩm trong báo cáo và trạng thái sang POS như mục 3 và 4. |
+| Đơn tự tạo trên Truliva (`pancakeOrderId < 0`) | Không | Đơn không tồn tại trên POS, Truliva không gửi gì sang POS. Theo thiết kế, hàng của đơn tự tạo không bị trừ ở đâu; nếu cần trừ thì phải làm phiếu xuất tay trên POS. |
 
-Tuy nhiên, **việc đồng bộ này bị BỎ QUA (Bypassed - Không trừ kho trên Pancake POS)** trong các trường hợp sau:
-
-1.  **Đơn hàng Lắp đặt**: Đơn hàng có loại công việc (`workType`) là `'Lắp đặt'`.
-2.  **Đơn hàng không có sản phẩm ban đầu**: Đơn hàng đồng bộ từ Pancake POS về nhưng ban đầu không chứa bất kỳ mặt hàng nào.
-3.  **Đơn hàng thủ công**: Các đơn hàng được Admin tạo trực tiếp trên Truliva Webapp (có `pancakeOrderId < 0`).
-
-> [!IMPORTANT]
-> Đối với 3 trường hợp trên:
-> *   Hệ thống **KHÔNG** cập nhật thông tin kho sang Pancake POS (Pancake POS không trừ kho).
-> *   Nhưng hệ thống **VẪN** khấu trừ tồn kho cục bộ trên Truliva DB bình thường theo quy tắc ở **Mục 2**.
+> Popup phân bổ hiện nhãn "Không trừ kho" cho đơn Lắp đặt và đơn không có sản phẩm ban đầu. Đây chỉ là nhãn hiển thị: với đơn từ POS, POS vẫn trừ theo sản phẩm có trên đơn POS.
 
 ---
 
-## 4. Sơ đồ Luồng Quyết định (Decision Flowchart)
+## 3. Đổi kho xuất hàng (điều phối)
 
-Dưới đây là sơ đồ chi tiết về luồng xử lý tồn kho khi có sự thay đổi đơn hàng (Tạo đơn / Cập nhật đơn / Webhook Pancake):
+Áp dụng cho đơn từ POS (không phải đơn tự tạo). Code: `updateOrder` / `bulkAssignOrders` trong `src/controllers/orderController.ts`, `syncOrderWarehouseToPancake` trong `src/services/pancakeWarehouseSync.ts`.
 
-```mermaid
-flowchart TD
-    Start([Bắt đầu cập nhật Đơn hàng]) --> CheckWh{Đơn hàng có gán<br>Warehouse ID?}
-    
-    CheckWh -- "Không (null)" --> NoDeduction["Không thay đổi tồn kho<br>(Bỏ qua)"]
-    CheckWh -- "Có" --> CheckStatus{Trạng thái mới<br>của đơn hàng?}
+1. Điều phối chọn kho mới và bấm Lưu.
+2. Truliva gửi lệnh đổi kho sang POS **trước khi lưu**, rồi đọc lại đơn trên POS để chắc kho đã đổi thật.
+3. Kết quả:
+   - POS chấp nhận: Truliva lưu kho mới.
+   - POS từ chối (thường gặp: kho đích không đủ hàng, hoặc đơn đã giao nên POS không cho đổi kho): popup báo lỗi kèm câu của POS, **đơn không được lưu**. Phân bổ hàng loạt thì đơn đó giữ kho cũ, các thay đổi khác vẫn lưu, và có cảnh báo liệt kê đơn bị từ chối.
 
-    %% Nhánh Hủy đơn
-    CheckStatus -- "'hủy đơn'" --> CancelState[Không khấu trừ kho]
-    CancelState --> RevertOld[Hoàn trả tồn kho từ Trạng thái Cũ]
-    RevertOld --> EndFlow
+Vì vậy kho trên Truliva luôn trùng kho trên POS, và POS trừ hàng đúng kho mà Truliva hiển thị.
 
-    %% Nhánh Active (Hold hàng)
-    CheckStatus -- "Active<br>(chờ xử lý, chờ duyệt, dang thực hiện...)" --> ActiveState[Giữ kho có thể bán]
-    ActiveState --> RevertOldActive[Hoàn trả tồn kho từ Trạng thái Cũ]
-    RevertOldActive --> DeductAvailable["Trừ Tồn có thể bán (Available)<br>availableStock -= Qty"]
-    DeductAvailable --> SyncPancakeCheck
-
-    %% Nhánh Hoàn thành
-    CheckStatus -- "'hoàn thành'" --> CompleteState[Trừ kho thực tế]
-    CompleteState --> RevertOldComplete[Hoàn trả tồn kho từ Trạng thái Cũ]
-    RevertOldComplete --> DeductActual["Trừ Tồn thực tế (Actual)<br>totalStock -= Qty"]
-    DeductActual --> SyncPancakeCheck
-
-    %% Nhánh check đồng bộ Pancake
-    SyncPancakeCheck{Kiểm tra điều kiện đồng bộ sang Pancake:<br>1. Không phải đơn Lắp đặt?<br>2. Có sản phẩm ban đầu?<br>3. Không phải đơn thủ công?}
-    
-    SyncPancakeCheck -- "Thỏa mãn tất cả" --> SyncPancake[Gửi API cập nhật warehouse_id sang Pancake POS<br>==> Pancake POS tự trừ kho của họ]
-    SyncPancakeCheck -- "Vi phạm ít nhất 1" --> BypassSync[Bỏ qua đồng bộ Pancake POS<br>==> Chỉ khấu trừ kho cục bộ trên Truliva DB]
-
-    SyncPancake --> EndFlow
-    BypassSync --> EndFlow([Hoàn thành])
-```
+> Đơn có sản phẩm combo phải gửi kèm `items` khi đổi kho, nếu không POS nhân đôi dòng thành phần. Chi tiết trong `pancakeWarehouseSync.ts`.
 
 ---
 
-## 5. Luồng Nghiệp vụ Kỹ thuật viên (KTV) nộp báo cáo
+## 4. KTV nộp báo cáo và đơn hoàn thành
 
-Khi KTV đi lắp đặt/sửa chữa và gửi báo cáo thông qua Mobile App, luồng thay đổi kho diễn ra như sau:
+Code: `src/controllers/reportController.ts`.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor KTV as KTV (App Mobile)
-    participant DB as Truliva Database
-    actor Admin as Admin (Webapp)
-    participant POS as Pancake POS API
+    actor KTV as KTV (app)
+    participant T as Truliva
+    actor A as Admin/Điều phối
+    participant POS as Pancake POS
 
-    KTV->>DB: Gửi Báo cáo Công việc (Có linh kiện/sản phẩm thực tế đã dùng)
-    Note over DB: Hệ thống cập nhật các sản phẩm vào đơn hàng<br>Chuyển adminStatus đơn hàng thành 'chờ duyệt' (Active)
-    
-    DB->>DB: syncOrderInventoryState() được gọi:<br>- Hoàn lại tồn kho của các sản phẩm cũ (nếu có)<br>- Trừ Tồn có thể bán (Available) của các linh kiện mới sử dụng
-    
-    Admin->>DB: Phê duyệt (Approve) báo cáo của KTV
-    Note over DB: Chuyển adminStatus đơn hàng thành 'hoàn thành'
-    
-    DB->>DB: syncOrderInventoryState() được gọi:<br>- Cộng lại Tồn có thể bán (Giải phóng hold)<br>- Trừ Tồn thực tế (Actual) của linh kiện đã lắp đặt
-    
-    rect rgb(240, 248, 255)
-        Note over DB, POS: Đồng bộ trạng thái đơn hàng sang Pancake POS
-        DB->>POS: syncOrderStatusToPancake('hoàn thành')
-        alt Nếu là đơn đồng bộ Pancake (không phải lắp đặt/thủ công)
-            DB->>POS: Cập nhật warehouse_id để Pancake trừ kho tương ứng
-        else Nếu là đơn Lắp đặt / Thủ công
-            Note over DB, POS: Bỏ qua cập nhật warehouse_id (Pancake không bị trừ kho)
-        end
+    KTV->>T: Nộp báo cáo (sản phẩm thực tế đã dùng)
+    T->>T: Cập nhật sản phẩm của đơn trên Truliva
+    alt Bảo hành / Sửa chữa / Thay lọc có sản phẩm phát sinh ngoài đơn
+        T->>T: Đơn chuyển "chờ duyệt" (chưa gửi gì sang POS)
+        A->>T: Duyệt báo cáo
     end
+    T->>POS: Đơn từ POS: đổi kho nếu lệch, gửi danh sách sản phẩm
+    T->>POS: Đổi trạng thái sang Đã nhận (3)
+    POS->>POS: Trừ hàng ở kho của đơn
+    POS-->>T: Webhook đơn + webhook tồn kho, Truliva cập nhật bản sao
 ```
+
+- Đơn tự tạo: chỉ đổi trạng thái trên Truliva, không gửi gì sang POS, không trừ kho.
+- Đơn từ POS bị "hoàn một phần" (status 15): không gửi trạng thái 3 đè lên, để kế toán xử lý phần hoàn trên POS.
+- Truliva không gửi lại trạng thái 3 (Đã nhận) nếu đơn trên POS đã ở 3 hoặc 16 (Đã thu tiền), để không kéo "Đã thu tiền" về "Đã nhận".
 
 ---
 
-## 6. Cơ chế Tự Phục hồi & Đồng bộ Ngược (Sync Back)
+## 5. Tự sửa khi gửi sang POS bị lỗi
 
-Để tránh lệch tồn kho giữa Pancake POS và Truliva DB, hệ thống hỗ trợ 2 cơ chế cập nhật ngược:
+- Khi đẩy trạng thái hoặc kho sang POS bị lỗi, đơn được đánh dấu `pancakeSyncStatus = 'FAILED'`. `pancakeRetryScheduler` thử lại mỗi 10 phút các đơn `FAILED` có thay đổi trong 3 ngày gần nhất: đổi kho (nếu lệch), gửi sản phẩm (nếu đơn đã hoàn thành/chờ duyệt), rồi gửi trạng thái.
+- Nếu bước đổi kho thất bại (kể cả trường hợp POS báo thành công nhưng kho không đổi), lần thử đó dừng lại, **không** gửi sản phẩm và trạng thái.
+- Khi webhook đơn từ POS báo kho khác Truliva mà POS chưa nhận lệnh đổi kho, đơn bị đánh dấu `FAILED` để thử lại (`processOrderEvent` trong `src/services/orderProcessor.ts`).
 
-1.  **Webhook thời gian thực (`variations_warehouses`)**:
-    - Khi có bất kỳ thay đổi tồn kho nào trên Pancake POS, Pancake sẽ gửi webhook `variations_warehouses` đến Truliva.
-    - Hệ thống Truliva sẽ ngay lập tức cập nhật lại số lượng tồn kho mới nhất của sản phẩm đó trong Database cục bộ.
-    - Đồng thời, hệ thống tự động gọi API Pancake lấy thông tin đơn hàng tương ứng để đồng bộ ngược lại trạng thái đơn hàng nếu có trễ webhook.
-2.  **Đồng bộ thủ công (Manual Sync)**:
-    - Admin có thể nhấn nút **Đồng bộ sản phẩm** trên giao diện Webapp (gọi tới endpoint [POST] `/api/inventory/sync`).
-    - Hệ thống sẽ gọi API Pancake POS quét toàn bộ sản phẩm và ghi đè số lượng tồn kho thực tế sang cơ sở dữ liệu Truliva.
+---
+
+## 6. Kiểm tra
+
+- `node scripts/verify_inventory_live_stock.js` (chỉ đọc, chạy được trên production): `?live=1` khớp số POS, mặc định đọc bản sao, KTV không thấy tồn kho chi tiết.
