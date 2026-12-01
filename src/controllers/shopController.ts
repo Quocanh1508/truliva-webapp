@@ -891,7 +891,7 @@ export async function confirmShopOrderPayment(req: Request, res: Response): Prom
           const aud = decoded?.aud;
           const isMiniAppToken = aud === 'truliva-miniapp' || (Array.isArray(aud) && aud.includes('truliva-miniapp'))
             || decoded?.role === 'CUSTOMER' || decoded?.group === 'CUSTOMER';
-          if (decoded?.id && !isMiniAppToken) {
+          if (decoded?.id && !decoded.sig && !isMiniAppToken) { // `sig` = token đặt lại mật khẩu
             const user = await prisma.user.findUnique({
               where: { id: decoded.id },
               select: { role: true, isActive: true }
