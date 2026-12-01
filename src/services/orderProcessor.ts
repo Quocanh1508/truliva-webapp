@@ -1,7 +1,6 @@
 import prisma from '../config/database';
 import logger from '../utils/logger';
 import axios from 'axios';
-import { syncOrderInventoryState } from './inventoryService';
 import { broadcastEvent } from './websocketService';
 import { isSandboxEnvironment, logSandboxBlockedAction } from '../utils/sandboxGuard';
 import { PANCAKE_API_BASE } from '../config/pancake';
@@ -568,30 +567,6 @@ export async function processOrderEvent(rawEventId: string | null, payload: any)
       await prisma.orderItem.createMany({
         data: newItemsData,
       });
-    }
-
-    // Tích hợp đồng bộ tồn kho cục bộ
-    try {
-      const newOrderItems = await prisma.orderItem.findMany({
-        where: { orderId: order.id }
-      });
-      await syncOrderInventoryState(order.id, existingOrder ? {
-        adminStatus: existingOrder.adminStatus,
-        warehouseId: existingOrder.warehouseId,
-        items: existingOrder.items.map(item => ({
-          productName: item.productName || '',
-          quantity: item.quantity || 1
-        }))
-      } : null, {
-        adminStatus: order.adminStatus,
-        warehouseId: order.warehouseId,
-        items: newOrderItems.map(item => ({
-          productName: item.productName || '',
-          quantity: item.quantity || 1
-        }))
-      });
-    } catch (invErr: any) {
-      logger.error('Lỗi khấu trừ kho khi đồng bộ webhook Pancake', { orderId: order.id, error: invErr.message });
     }
 
     // [RULE 7 - ZERO HARD-DELETE POLICY] Khi đơn hàng bị hủy, tuyệt đối không xóa báo cáo kỹ thuật (chứng từ nghiệm thu).
