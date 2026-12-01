@@ -242,6 +242,7 @@ export function calculateReportCost(
 ) {
   let baseCost = 0;
   let distanceCost = 0;
+  let overtimeCost = 0;
   const workType = report.workType || report.order?.workType || 'Bảo hành';
   const rateType = getRateType(workType);
   const notes = (report.notes || report.order?.note || '').toLowerCase();
@@ -257,7 +258,9 @@ export function calculateReportCost(
       baseCost = getOfficialTrulivaBaseRate(workType);
     }
     if (notes.includes('hoàn thành') || notes.includes('tăng ca')) {
-      baseCost += 100000;
+      // Từ 11/2026 tiền tăng ca nằm ở cột Phí khác; tháng trước giữ gộp vào giá ca để khớp số đã chi
+      if (isStrictMonth(monthKeyOf(report.month))) overtimeCost = 100000;
+      else baseCost += 100000;
     }
   } else {
     if (customKtvRatesMap && customKtvRatesMap.has(rateType) && customKtvRatesMap.get(rateType) !== undefined && customKtvRatesMap.get(rateType) !== null) {
@@ -330,7 +333,8 @@ export function calculateReportCost(
     baseCost,
     distance,
     distanceCost,
-    totalCost: baseCost + distanceCost
+    overtimeCost,
+    totalCost: baseCost + distanceCost + overtimeCost
   };
 }
 
@@ -373,7 +377,7 @@ export function getReportCostBreakdown(
 
   const otherCost = customCostsObj.otherCost !== undefined
     ? Number(customCostsObj.otherCost)
-    : (report.additionalCost || 0);
+    : (report.additionalCost || 0) + costResult.overtimeCost;
 
   const totalReportCost = baoHanhCost + suaChuaCost + giaoHangCost + lapDatCost + giaoLapCost + thayLocCost + distanceCost + otherCost;
 
