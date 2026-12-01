@@ -1,6 +1,7 @@
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { getOfficialTrulivaBaseRate, loadStationRates, normalizePhone, monthKeyOf, vnMonthKeyOf, isStrictMonth } from './salaryService';
+import { monthKeyOf, vnMonthKeyOf, isStrictMonth } from './salaryService';
+import { getSalaryConfigForMonth, installDeductionOf, SalaryConfig } from './salaryConfig';
 
 /**
  * Tháng tính hoa hồng của đơn (áp dụng từ 11/2026): tháng của báo cáo nghiệm thu APPROVED mới nhất,
@@ -137,38 +138,14 @@ export interface OrderCommissionResult {
 }
 
 /**
- * Lấy đơn giá ca Giao hàng & Lắp đặt của KTV bán hàng (salesKtv) + nguồn đơn giá
- */
-export function getSalesKtvDeliveryInstallRate(
-  salesKtvUser: any,
-  stationRate: any,
-  customKtvRatesMap?: Map<string, number>
-): { rate: number; source: string } {
-  // rate = 0 coi như chưa cấu hình → fallback xuống mức tiếp theo
-  // 1. Kiểm tra đơn giá KTV tùy chỉnh trong Metric (giaoHangLapDat)
-  if (customKtvRatesMap && customKtvRatesMap.has('giaoHangLapDat')) {
-    const r = customKtvRatesMap.get('giaoHangLapDat');
-    if (r !== undefined && r !== null && r > 0) return { rate: r, source: 'Đơn giá KTV tùy chỉnh (GH & Lắp đặt)' };
-  }
-  // 2. Biểu phí trạm giaoHangLapDat
-  if (stationRate?.rates?.giaoHangLapDat !== undefined && stationRate?.rates?.giaoHangLapDat !== null && stationRate.rates.giaoHangLapDat > 0) {
-    return { rate: stationRate.rates.giaoHangLapDat, source: `Đơn giá Trạm ${stationRate?.stationName || ''}` };
-  }
-  // 3. Fallback: Chuẩn Truliva Giao hàng & Lắp đặt (120k)
-  return { rate: getOfficialTrulivaBaseRate('Giao hàng và lắp đặt'), source: 'Chuẩn Truliva (120k)' };
-}
-
-// Alias để tương thích ngược
-export const getSalesKtvLapDatRate = getSalesKtvDeliveryInstallRate;
-
-/**
  * Tính toán hoa hồng bán hàng cho 1 đơn hàng cụ thể
  */
 export function calculateSingleOrderCommission(
   order: any,
   productsMap: Map<string, any>,
   salesKtvLapDatRate: number,
-  lapDatRateSource?: string
+  lapDatRateSource: string | undefined,
+  rates: SalaryConfig['commission']
 ): OrderCommissionResult {
   const adjustments = (order.commissionAdjustments as any) || {};
 
@@ -263,8 +240,8 @@ export function calculateSingleOrderCommission(
   const filterRevenue = adjustments.customFilterRevenue !== undefined ? Number(adjustments.customFilterRevenue) : rawFilterRevenue;
   const filterDiscount = adjustments.customFilterDiscount !== undefined ? Number(adjustments.customFilterDiscount) : rawFilterDiscount;
 
-  const deviceCommissionRate = adjustments.customDeviceRate !== undefined ? Number(adjustments.customDeviceRate) : 0.15;
-  const filterCommissionRate = adjustments.customFilterRate !== undefined ? Number(adjustments.customFilterRate) : 0.10;
+  const deviceCommissionRate = adjustments.customDeviceRate !== undefined ? Number(adjustments.customDeviceRate) : rates.deviceRate;
+  const filterCommissionRate = adjustments.customFilterRate !== undefined ? Number(adjustments.customFilterRate) : rates.filterRate;
 
   const lapDatCostDeducted = adjustments.customDeliveryInstallCost !== undefined
     ? Number(adjustments.customDeliveryInstallCost)
@@ -272,13 +249,13 @@ export function calculateSingleOrderCommission(
       ? Number(adjustments.customLapDatCost)
       : (hasDevice ? salesKtvLapDatRate : 0));
 
-  // Pre-VAT calculations (chia 1.08)
+  // Pre-VAT calculations (chia hệ số VAT trong cấu hình lương, mặc định 1.08)
   const netDevice = Math.max(0, deviceRevenue - deviceDiscount);
-  const preVatDeviceRevenue = netDevice / 1.08;
+  const preVatDeviceRevenue = netDevice / rates.vatDivisor;
   const deviceCommissionGross = Math.round(preVatDeviceRevenue * deviceCommissionRate);
 
   const netFilter = Math.max(0, filterRevenue - filterDiscount);
-  const preVatFilterRevenue = netFilter / 1.08;
+  const preVatFilterRevenue = netFilter / rates.vatDivisor;
   const filterCommissionGross = Math.round(preVatFilterRevenue * filterCommissionRate);
 
   // Hoa hồng hệ thống tính:
@@ -473,16 +450,8 @@ export async function computeCommissionsForMonth(
     if (p.name) productsMap.set(`NAME:${p.name.toLowerCase()}`, p);
   }
 
-  // 2. Tải biểu phí trạm & đơn giá KTV
-  const stationRates = await loadStationRates();
-  const dbCustomRates = await prisma.ktvServiceRate.findMany();
-  const customKtvRatesByUser = new Map<string, Map<string, number>>();
-  for (const r of dbCustomRates) {
-    if (!customKtvRatesByUser.has(r.userId)) {
-      customKtvRatesByUser.set(r.userId, new Map());
-    }
-    customKtvRatesByUser.get(r.userId)!.set(r.workType, r.rate);
-  }
+  // 2. Cấu hình lương của tháng (tỉ lệ hoa hồng, VAT, mức trừ giao lắp theo KTV)
+  const config = await getSalaryConfigForMonth(targetMonthKey);
 
   // 3. Tìm các đơn hàng có KTV bán hàng và được hoàn thành trong tháng
   const orderWhere: any = {
@@ -562,13 +531,8 @@ export async function computeCommissionsForMonth(
     if (!order.salesKtvId) continue;
     if (strict && commissionMonthKey(order) !== targetMonthKey) continue;
 
-    const salesKtvPhoneNorm = normalizePhone(order.salesKtv?.phoneNumber);
-    const stationRate = salesKtvPhoneNorm ? stationRates.get(salesKtvPhoneNorm) : null;
-    const userCustomRates = customKtvRatesByUser.get(order.salesKtvId);
-    const lapDatResult = getSalesKtvLapDatRate(order.salesKtv, stationRate, userCustomRates);
-    const salesKtvLapDatRate = lapDatResult.rate;
-
-    const result = calculateSingleOrderCommission(order, productsMap, salesKtvLapDatRate, lapDatResult.source);
+    const lapDatResult = installDeductionOf(config, order.salesKtvId);
+    const result = calculateSingleOrderCommission(order, productsMap, lapDatResult.rate, lapDatResult.source, config.commission);
     commissions.push(result);
 
     // Thống kê
