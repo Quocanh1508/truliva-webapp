@@ -1,22 +1,5 @@
-import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
-import logger from '../utils/logger';
-import ExcelJS from 'exceljs';
-import path from 'path';
-import fs from 'fs';
-
-// Helper to normalize phone numbers for matching
-export function normalizePhone(phone: any): string {
-  if (phone === null || phone === undefined) return '';
-  const str = String(phone).replace(/\D/g, ''); // keep only digits
-  if (str.startsWith('84')) {
-    return str.substring(2);
-  }
-  if (str.startsWith('0')) {
-    return str.substring(1);
-  }
-  return str;
-}
+import { getSalaryConfigForMonth, resolveKtv, ResolvedKtv, SalaryConfig } from './salaryConfig';
 
 /** "11/2026" | "2026-11" → 2026*12+11; sai định dạng → null */
 export function monthKeyOf(month: string | null | undefined): number | null {
@@ -63,182 +46,12 @@ export function getRateType(workType: string | null | undefined): 'giaoHang' | '
   return 'baoHanh';
 }
 
-// Official Truliva KTV rates
-export function getOfficialTrulivaBaseRate(workType: string | null | undefined): number {
-  if (!workType) return 60000;
-  const normalized = workType.toLowerCase().trim();
-
-  if (normalized.includes('tháo máy & lắp đặt lại') || normalized.includes('tháo máy và lắp đặt lại')) {
-    return 160000;
-  }
-  if (normalized.includes('giao hàng và lắp đặt') || normalized.includes('giao_hang_lap_dat') || normalized.includes('giao lắp')) {
-    return 120000;
-  }
-  if (normalized.includes('lắp đặt') || normalized.includes('lap_dat') || normalized.includes('lắp mới') || normalized.includes('lắp lại')) {
-    return 100000;
-  }
-  if (normalized.includes('bảo hành') || normalized.includes('sửa chữa') || normalized.includes('tháo máy')) {
-    return 60000;
-  }
-  if (normalized.includes('thay lọc') || normalized.includes('thay_loc') || normalized.includes('thay lõi')) {
-    return 40000;
-  }
-  if (normalized.includes('giao hàng') || normalized.includes('giao_hang')) {
-    return 20000;
-  }
-  return 60000;
-}
-
-// Flat rates for unlisted external KTVs
-export function getKtvFlatRate(workType: string | null | undefined): number {
-  if (!workType) return 120000;
-  const normalized = workType.toLowerCase().trim();
-  if (normalized.includes('giao hàng và lắp đặt') || normalized.includes('giao_hang_lap_dat') || normalized.includes('giao lắp')) {
-    return 120000;
-  }
-  if (normalized.includes('lắp đặt') || normalized.includes('lap_dat')) {
-    return 100000;
-  }
-  if (normalized.includes('bảo hành') || normalized.includes('sửa chữa')) {
-    return 60000;
-  }
-  if (normalized.includes('thay lọc') || normalized.includes('thay_loc') || normalized.includes('thay lõi')) {
-    return 40000;
-  }
-  if (normalized.includes('giao hàng') || normalized.includes('giao_hang')) {
-    return 20000;
-  }
-  return 60000;
-}
-
-// Load Station rates from Excel spreadsheet
-export async function loadStationRates(): Promise<Map<string, any>> {
-  const ratesMap = new Map<string, any>();
-  try {
-    const workbook = new ExcelJS.Workbook();
-    let filePath = path.join(process.cwd(), 'SalaryDoc', 'cơ cấu tính lương.xlsx');
-    if (!fs.existsSync(filePath)) {
-      filePath = path.join(process.cwd(), 'SalaryDoc', 'Cơ cấu tính chi phí Trạm KT_KTV Truliva.xlsx');
-    }
-    
-    await workbook.xlsx.readFile(filePath);
-    const sheet = workbook.worksheets[0];
-    if (!sheet) {
-      logger.warn('Worksheet not found in Excel file');
-      return ratesMap;
-    }
-
-    sheet.eachRow((row, rowNumber) => {
-      if (rowNumber < 4) return;
-
-      const getStr = (val: any): string => {
-        if (val === null || val === undefined) return '';
-        if (typeof val === 'object' && val.result !== undefined) return String(val.result);
-        return String(val);
-      };
-
-      const province = getStr(row.getCell(1).value).trim();
-      const status = getStr(row.getCell(2).value).trim();
-      const contactName = getStr(row.getCell(4).value).trim();
-      const contactPhoneRaw = row.getCell(5).value;
-
-      if (status === 'Ngừng HĐ' || !contactPhoneRaw) return;
-
-      const phones = getStr(contactPhoneRaw)
-        .split(/[\n,;/\\&]+/)
-        .map(p => normalizePhone(p.trim()))
-        .filter(p => p.length > 0);
-
-      const getNum = (val: any) => {
-        if (val === null || val === undefined || val === '') return 0;
-        if (typeof val === 'object' && val.result !== undefined) {
-          val = val.result;
-        }
-        const num = Number(String(val).replace(/,/g, ''));
-        return isNaN(num) ? 0 : num;
-      };
-
-      const notes = (getStr(row.getCell(30).value) || getStr(row.getCell(29).value) || '').trim();
-      let kmRate = getNum(row.getCell(29).value) || getNum(row.getCell(28).value) || 3000;
-      let freeKmThreshold = 20;
-      let noDistanceCost = false;
-
-      if (phones.includes('913092258')) {
-        freeKmThreshold = 40;
-        kmRate = 4000;
-      } else if (phones.includes('949601622')) {
-        freeKmThreshold = 20;
-        kmRate = 4000;
-      } else if (notes.toLowerCase().includes('không khoảng cách')) {
-        noDistanceCost = true;
-      }
-
-      const isOfficialTruliva = phones.includes('392110073') || contactName.includes('Thuận');
-
-      const rateInfo = {
-        province,
-        contactName,
-        isOfficialTruliva,
-        rates: {
-          giaoHang: getNum(row.getCell(17).value),
-          baoHanh: getNum(row.getCell(18).value),
-          thayLoc: getNum(row.getCell(19).value),
-          lapDat: getNum(row.getCell(20).value),
-          giaoHangLapDat: getNum(row.getCell(21).value),
-        },
-        kmRate,
-        freeKmThreshold,
-        noDistanceCost,
-        notes
-      };
-
-      for (const phone of phones) {
-        ratesMap.set(phone, rateInfo);
-      }
-    });
-  } catch (error: any) {
-    logger.error('Failed to load station rates from Excel', { error: error.message });
-  }
-  return ratesMap;
-}
-
-// Helper to check if a KTV is official company KTV (Nguyen Minh Thuan, Nguyen Minh Tho - Tram Truliva TP.HCM)
-export function checkIsOfficialTrulivaKtv(ktv: { phoneNumber?: string | null; username?: string | null; fullName?: string | null } | string | null | undefined): boolean {
-  if (!ktv) return false;
-  if (typeof ktv === 'string') {
-    const norm = normalizePhone(ktv);
-    return (
-      norm === '392110073' ||
-      norm === '706710688' ||
-      ktv.includes('392110073') ||
-      ktv.includes('0706710688')
-    );
-  }
-  const phoneNorm = normalizePhone(ktv.phoneNumber || ktv.username);
-  if (
-    phoneNorm === '392110073' ||
-    phoneNorm === '706710688' ||
-    (ktv.phoneNumber && (ktv.phoneNumber.includes('392110073') || ktv.phoneNumber.includes('0706710688')))
-  ) {
-    return true;
-  }
-  const nameNorm = (ktv.fullName || '').toLowerCase();
-  if (
-    nameNorm.includes('nguyễn minh') &&
-    (nameNorm.includes('thuận') || nameNorm.includes('thọ'))
-  ) {
-    return true;
-  }
-  return false;
-}
-
-// Single report cost calculation helper
+// Giá ca theo cấu hình lương của tháng (xem salaryConfig.ts)
 export function calculateReportCost(
   report: any,
-  ktvPhoneNorm: string,
-  stationRate: any,
-  customKtvRatesMap?: Map<string, number>,
-  options?: { isEligibleForDistanceFee?: boolean; isOfficialKtv?: boolean }
+  ktv: ResolvedKtv,
+  config: SalaryConfig,
+  options?: { isEligibleForDistanceFee?: boolean }
 ) {
   let baseCost = 0;
   let distanceCost = 0;
@@ -246,90 +59,28 @@ export function calculateReportCost(
   const workType = report.workType || report.order?.workType || 'Bảo hành';
   const rateType = getRateType(workType);
   const notes = (report.notes || report.order?.note || '').toLowerCase();
-  
-  const isOfficialTrulivaKtv = options?.isOfficialKtv ?? checkIsOfficialTrulivaKtv(ktvPhoneNorm);
 
   if (report.customBaseCost !== null && report.customBaseCost !== undefined) {
     baseCost = report.customBaseCost;
-  } else if (isOfficialTrulivaKtv) {
-    if (customKtvRatesMap && customKtvRatesMap.has(rateType) && customKtvRatesMap.get(rateType) !== undefined && customKtvRatesMap.get(rateType) !== null) {
-      baseCost = customKtvRatesMap.get(rateType)!;
-    } else {
-      baseCost = getOfficialTrulivaBaseRate(workType);
-    }
-    if (notes.includes('hoàn thành') || notes.includes('tăng ca')) {
-      // Từ 11/2026 tiền tăng ca nằm ở cột Phí khác; tháng trước giữ gộp vào giá ca để khớp số đã chi
-      if (isStrictMonth(monthKeyOf(report.month))) overtimeCost = 100000;
-      else baseCost += 100000;
-    }
   } else {
-    if (customKtvRatesMap && customKtvRatesMap.has(rateType) && customKtvRatesMap.get(rateType) !== undefined && customKtvRatesMap.get(rateType) !== null) {
-      baseCost = customKtvRatesMap.get(rateType)!;
-    } else if (rateType === 'suaChua' && customKtvRatesMap && customKtvRatesMap.has('baoHanh') && customKtvRatesMap.get('baoHanh') !== undefined && customKtvRatesMap.get('baoHanh') !== null) {
-      baseCost = customKtvRatesMap.get('baoHanh')!;
-    } else if (stationRate) {
-      if ((stationRate.province === 'TP.HCM' || stationRate.province === 'Hồ Chí Minh' || stationRate.province === 'TP Hồ Chí Minh') && rateType === 'giaoHangLapDat' && notes.includes('giao lắp')) {
-        baseCost = 250000;
-      } else {
-        const specificRate = stationRate.rates[rateType] ?? (rateType === 'suaChua' ? stationRate.rates['baoHanh'] : null);
-        baseCost = (specificRate !== undefined && specificRate !== null && specificRate >= 0) 
-          ? specificRate 
-          : getKtvFlatRate(workType);
-      }
-    } else {
-      baseCost = getKtvFlatRate(workType);
+    baseCost = rateType === 'other' ? 0 : ktv.rates[rateType];
+    if (ktv.overtime && config.overtime.keywords.some(k => notes.includes(k))) {
+      // Từ 11/2026 tiền tăng ca nằm ở cột Phí khác; tháng trước giữ gộp vào giá ca để khớp số đã chi
+      if (isStrictMonth(monthKeyOf(report.month))) overtimeCost = config.overtime.amount;
+      else baseCost += config.overtime.amount;
     }
   }
 
   const distance = report.distanceKm ?? 0;
-  let kmRate = 3000;
-  let threshold = 20;
-
-  if (customKtvRatesMap && customKtvRatesMap.has('kmRate') && customKtvRatesMap.get('kmRate') !== undefined && customKtvRatesMap.get('kmRate') !== null) {
-    kmRate = customKtvRatesMap.get('kmRate')!;
-  } else if (stationRate?.kmRate !== undefined && stationRate?.kmRate !== null) {
-    kmRate = stationRate.kmRate;
-  }
-
-  if (isOfficialTrulivaKtv) {
-    // KTV chính thức: TẤT CẢ các loại dịch vụ đều áp dụng ngưỡng từ 20km
-    threshold = 20;
-    if (customKtvRatesMap && customKtvRatesMap.has('freeKmThreshold') && customKtvRatesMap.get('freeKmThreshold') !== undefined && customKtvRatesMap.get('freeKmThreshold') !== null) {
-      threshold = customKtvRatesMap.get('freeKmThreshold')!;
-    } else if (stationRate?.freeKmThreshold !== undefined && stationRate?.freeKmThreshold !== null) {
-      threshold = stationRate.freeKmThreshold;
-    }
-  } else {
-    const isTLSC = rateType === 'thayLoc' || rateType === 'suaChua';
-
-    if (isTLSC) {
-      threshold = 50;
-      if (customKtvRatesMap && customKtvRatesMap.has('freeKmThresholdTLSC') && customKtvRatesMap.get('freeKmThresholdTLSC') !== undefined && customKtvRatesMap.get('freeKmThresholdTLSC') !== null) {
-        threshold = customKtvRatesMap.get('freeKmThresholdTLSC')!;
-      } else if (stationRate?.freeKmThresholdTLSC !== undefined && stationRate?.freeKmThresholdTLSC !== null) {
-        threshold = stationRate.freeKmThresholdTLSC;
-      }
-    } else {
-      threshold = 20;
-      if (customKtvRatesMap && customKtvRatesMap.has('freeKmThreshold') && customKtvRatesMap.get('freeKmThreshold') !== undefined && customKtvRatesMap.get('freeKmThreshold') !== null) {
-        threshold = customKtvRatesMap.get('freeKmThreshold')!;
-      } else if (stationRate?.freeKmThreshold !== undefined && stationRate?.freeKmThreshold !== null) {
-        threshold = stationRate.freeKmThreshold;
-      }
-    }
-  }
-
+  const threshold = rateType === 'thayLoc' || rateType === 'suaChua' ? ktv.freeKmTLSC : ktv.freeKm;
   const isEligible = options?.isEligibleForDistanceFee ?? true;
-
-  if (isEligible && !stationRate?.noDistanceCost && kmRate > 0) {
-    if (distance > threshold) {
-      distanceCost = (distance - threshold) * kmRate;
-    }
+  if (isEligible && !ktv.noDistanceFee && ktv.kmRate > 0 && distance > threshold) {
+    distanceCost = (distance - threshold) * ktv.kmRate;
   }
 
   return {
     workType,
-    rateType: getRateType(workType),
+    rateType,
     baseCost,
     distance,
     distanceCost,
@@ -340,12 +91,11 @@ export function calculateReportCost(
 
 export function getReportCostBreakdown(
   report: any,
-  ktvPhoneNorm: string,
-  stationRate: any,
-  userCustomRates?: Map<string, number>,
-  options?: { isEligibleForDistanceFee?: boolean; isOfficialKtv?: boolean }
+  ktv: ResolvedKtv,
+  config: SalaryConfig,
+  options?: { isEligibleForDistanceFee?: boolean }
 ) {
-  const costResult = calculateReportCost(report, ktvPhoneNorm, stationRate, userCustomRates, options);
+  const costResult = calculateReportCost(report, ktv, config, options);
   const customCostsObj = (report.customCosts as any) || {};
   const baoHanhCost = customCostsObj.baoHanhCost !== undefined
     ? Number(customCostsObj.baoHanhCost)
@@ -415,15 +165,7 @@ export async function computeFullSalariesForMonth(month: string) {
     }
   });
 
-  const stationRates = await loadStationRates();
-  const dbCustomRates = await prisma.ktvServiceRate.findMany();
-  const customKtvRatesByUser = new Map<string, Map<string, number>>();
-  for (const r of dbCustomRates) {
-    if (!customKtvRatesByUser.has(r.userId)) {
-      customKtvRatesByUser.set(r.userId, new Map());
-    }
-    customKtvRatesByUser.get(r.userId)!.set(r.workType, r.rate);
-  }
+  const config = await getSalaryConfigForMonth(monthKeyOf(month));
 
   let mNum = NaN;
   let yNum = NaN;
@@ -508,11 +250,8 @@ export async function computeFullSalariesForMonth(month: string) {
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
 
-    const ktvPhoneNorm = normalizePhone(ktv.phoneNumber);
-    const isOfficialTrulivaKtv = checkIsOfficialTrulivaKtv(ktv);
-    const stationRate = ktvPhoneNorm ? stationRates.get(ktvPhoneNorm) : null;
-    const isStationPaid = !!stationRate;
-    const userCustomRates = customKtvRatesByUser.get(ktv.id);
+    const resolved = resolveKtv(config, ktv.id);
+    const stationProvince = resolved.station?.name;
 
     // Tất cả KTV: Mỗi ngày chỉ lấy 1 ca có khoảng cách lớn nhất để tính phí khoảng cách
     // (Phương án A - áp dụng toàn bộ KTV, không phân biệt chính thức hay ngoài trạm)
@@ -545,11 +284,10 @@ export async function computeFullSalariesForMonth(month: string) {
     const reportsDetail = [];
 
     for (const report of finalReports) {
-      const isEligibleForDistance = eligibleDistanceReportIds.has(report.id);
+      const isEligibleForDistance = !config.distance.oncePerDay || eligibleDistanceReportIds.has(report.id);
 
-      const breakdown = getReportCostBreakdown(report, ktvPhoneNorm, stationRate, userCustomRates, {
-        isEligibleForDistanceFee: isEligibleForDistance,
-        isOfficialKtv: isOfficialTrulivaKtv
+      const breakdown = getReportCostBreakdown(report, resolved, config, {
+        isEligibleForDistanceFee: isEligibleForDistance
       });
       const isSunday = new Date(report.createdAt).getDay() === 0;
 
@@ -606,11 +344,11 @@ export async function computeFullSalariesForMonth(month: string) {
       fullName: ktv.fullName,
       username: ktv.username,
       phoneNumber: ktv.phoneNumber,
-      province: stationRate?.province || ktv.techStation?.name || 'Chưa cập nhật',
-      stationName: ktv.techStation?.name || (stationRate ? stationRate.province : 'Không có'),
+      province: stationProvince || ktv.techStation?.name || 'Chưa cập nhật',
+      stationName: ktv.techStation?.name || stationProvince || 'Không có',
       mainStationName: ktv.techStation?.mainStation?.name || 'Không có',
       casesCount: finalReports.length,
-      isStationPaid,
+      isStationPaid: Boolean(resolved.station),
       calculatedCost,
       adjustedCost,
       adjustmentNote,
