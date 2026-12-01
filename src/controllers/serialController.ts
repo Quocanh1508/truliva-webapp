@@ -59,11 +59,36 @@ export async function previewDuration(req: Request, res: Response): Promise<void
   }
 }
 
+const ZALO_REVIEW_DEMO_SERIAL = 'TRULIVA-DEMO-ZALO';
+
+function isZaloReviewDemoSerial(raw: string): boolean {
+  const cleaned = cleanSerialNumber(raw);
+  return cleaned === ZALO_REVIEW_DEMO_SERIAL || cleaned.replace(/[-_]/g, '') === 'TRULIVADEMOZALO';
+}
+
 export async function checkPublicSerial(req: Request, res: Response): Promise<void> {
   try {
     const serialNumber = req.params.serialNumber as string;
     if (!serialNumber) {
       res.status(400).json({ error: 'Thiếu số Serial' });
+      return;
+    }
+
+    if (isZaloReviewDemoSerial(serialNumber)) {
+      res.json({
+        serialNumber: ZALO_REVIEW_DEMO_SERIAL,
+        model: 'UR61096H',
+        productLine: 'Máy Lọc Nước Nóng Âm Tủ Bếp Truliva UR61096H',
+        status: 'Chưa kích hoạt',
+        isActivated: false,
+        standardMonths: 12,
+        promoMonths: 0,
+        totalMonths: 12,
+        promoCode: null,
+        activationDate: null,
+        warrantyExpiryDate: null,
+        isDemoReview: true
+      });
       return;
     }
 
@@ -113,6 +138,38 @@ export async function activatePublicSerial(req: Request, res: Response): Promise
     }
 
     const cleaned = cleanSerialNumber(serialNumber);
+
+    if (isZaloReviewDemoSerial(cleaned)) {
+      const phone = String(customerPhone).trim();
+      if (!/^\d{10}$/.test(phone)) {
+        res.status(400).json({ error: 'Số điện thoại không hợp lệ. Vui lòng nhập đúng 10 chữ số.' });
+        return;
+      }
+
+      logger.info('Zalo review demo serial activation simulated', {
+        serialNumber: ZALO_REVIEW_DEMO_SERIAL,
+        ip: req.ip
+      });
+
+      const now = new Date();
+      const expiry = new Date(now);
+      expiry.setMonth(expiry.getMonth() + 12);
+
+      res.json({
+        success: true,
+        message: 'Kích hoạt bảo hành thành công! Tin nhắn xác nhận đã được gửi đến số Zalo của Quý khách.',
+        serial: {
+          serialNumber: ZALO_REVIEW_DEMO_SERIAL,
+          model: 'UR61096H',
+          warrantyExpiryDate: expiry,
+          activationDate: now
+        },
+        znsResult: null,
+        isDemoReview: true
+      });
+      return;
+    }
+
     const unhyphenated = cleaned.replace(/[-_]/g, '');
     const serial = await prisma.serial.findFirst({
       where: {
