@@ -93,6 +93,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     addedAt: 'v1.0'
   },
   {
+    key: 'ORDER_SMART_SUGGEST_KTV',
+    module: 'orders',
+    name: 'Gợi ý KTV thông minh theo hành vi & khu vực',
+    description: 'Phân tích lịch sử điều phối, địa bàn quận/phường, loại công việc, khách quen và tải hiện tại để gợi ý Top KTV phù hợp nhất',
+    defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR', 'HOTLINE', 'SALE_SUPERVISOR', 'SALER', 'STAFF'],
+    addedAt: '2026-11-27'
+  },
+  {
     key: 'ORDER_EDIT_MANUAL',
     module: 'orders',
     name: 'Chỉnh sửa ca dịch vụ tự tạo',
@@ -439,6 +447,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     description: 'Xem số liệu thống kê tổng quan ca dịch vụ, doanh thu và biểu đồ phân tích điều hành',
     defaultRoles: ['ADMIN', 'DEV', 'STAFF'],
     addedAt: '2026-11-03'
+  },
+  {
+    key: 'DASHBOARD_DISPATCH_FLOW_VIEW',
+    module: 'system',
+    name: 'Xem Luồng phân đơn & Hành vi điều phối (Dashboard)',
+    description: 'Xem sơ đồ luồng phân đơn thực tế, hành vi điều phối viên theo giờ, bản đồ KTV theo khu vực/loại công việc và hiệu quả gợi ý thông minh',
+    defaultRoles: ['ADMIN', 'DEV', 'STAFF'],
+    addedAt: '2026-11-27'
   },
 
   // 6.5 Quản lý Trợ lý AI & Tri thức
