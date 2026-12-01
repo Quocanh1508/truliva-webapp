@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Building2, MapPin, User, Search, X, ChevronDown, Check, Sparkles, AlertTriangle, Clock } from 'lucide-react';
+import { Building2, MapPin, User, Search, X, ChevronDown, Check, Sparkles, AlertTriangle, Clock, Loader2 } from 'lucide-react';
 import { matchesSearchTerm } from '../utils/text';
 
 export interface MainStationItem {
@@ -37,7 +37,22 @@ interface DispatchStationSelectProps {
   suggestedMain?: any;
   suggestedTech?: any;
   suggestedKtv?: any;
+  suggestedReasons?: string[];
+  suggestedConfidence?: number;
+  alternativeSuggestions?: {
+    ktv: KtvDispatchItem;
+    mainStation?: { id: string; name: string } | null;
+    techStation?: { id: string; name: string } | null;
+    confidence?: number;
+    reasons?: string[];
+  }[];
+  loadingSuggestion?: boolean;
   onApplySuggestions?: () => void;
+  onApplyCandidate?: (cand: {
+    ktv: KtvDispatchItem;
+    mainStation?: { id: string; name: string } | null;
+    techStation?: { id: string; name: string } | null;
+  }) => void;
   disabled?: boolean;
   className?: string;
   children?: React.ReactNode;
@@ -56,7 +71,12 @@ export const DispatchStationSelect: React.FC<DispatchStationSelectProps> = ({
   suggestedMain,
   suggestedTech,
   suggestedKtv,
+  suggestedReasons = [],
+  suggestedConfidence,
+  alternativeSuggestions = [],
+  loadingSuggestion = false,
   onApplySuggestions,
+  onApplyCandidate,
   disabled = false,
   className = '',
   children
@@ -269,19 +289,33 @@ export const DispatchStationSelect: React.FC<DispatchStationSelectProps> = ({
 
   return (
     <div className={`space-y-4 ${className}`}>
-      {/* 💡 SMART DISPATCH SUGGESTION BANNER (Nếu có gợi ý trạm/KTV) */}
-      {(suggestedMain || suggestedTech || suggestedKtv) && (
+      {/* 💡 SMART DISPATCH SUGGESTION BANNER (Thuật toán v2: Khu vực × Loại CV × Khách quen × Tải hiện tại) */}
+      {(loadingSuggestion || suggestedMain || suggestedTech || suggestedKtv) && (
         <div className="bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-sky-50/70 border border-blue-200/90 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-blue-900 font-bold text-xs">
-              <Sparkles className="h-4 w-4 text-blue-600 animate-pulse" />
-              <span>Gợi ý phân bổ thông minh theo địa chỉ khách:</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[#1B3A6B] font-bold text-xs flex-wrap">
+              {loadingSuggestion ? (
+                <Loader2 className="h-4 w-4 text-blue-600 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="h-4 w-4 text-blue-600 animate-pulse shrink-0" />
+              )}
+              <span>Gợi ý KTV thông minh:</span>
+              {typeof suggestedConfidence === 'number' && !loadingSuggestion && (
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  suggestedConfidence >= 75
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}>
+                  Độ khớp {suggestedConfidence}%
+                </span>
+              )}
             </div>
-            {onApplySuggestions && (
+            {onApplySuggestions && (suggestedMain || suggestedTech || suggestedKtv) && (
               <button
                 type="button"
+                disabled={disabled}
                 onClick={onApplySuggestions}
-                className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer hover:shadow"
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#1B3A6B] hover:bg-[#2A518E] disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer shrink-0"
               >
                 <span>Áp dụng ngay</span>
               </button>
@@ -304,10 +338,46 @@ export const DispatchStationSelect: React.FC<DispatchStationSelectProps> = ({
             {suggestedKtv && (
               <div className="inline-flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-emerald-200 shadow-2xs text-slate-800" title={`Kỹ thuật viên: ${suggestedKtv.fullName} (${suggestedKtv.pendingOrderCount || 0} đơn)`}>
                 <User className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>KTV: <strong className="font-bold text-slate-900">{suggestedKtv.fullName}</strong> <span className="text-slate-500 font-normal">({suggestedKtv.pendingOrderCount || 0} đơn)</span></span>
+                <span>KTV: <strong className="font-bold text-slate-900">{suggestedKtv.fullName}</strong> <span className="text-slate-500 font-normal">({suggestedKtv.pendingOrderCount || 0} đơn mở)</span></span>
               </div>
             )}
           </div>
+
+          {/* Lý do gợi ý minh bạch */}
+          {suggestedReasons.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {suggestedReasons.map((reason, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1 text-[11px] bg-white/85 text-slate-700 px-2 py-0.5 rounded-md border border-blue-100"
+                >
+                  <Check className="h-3 w-3 text-emerald-600 shrink-0" />
+                  <span>{reason}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Top 2 & Top 3 ứng viên dự phòng cùng địa bàn / chuyên môn */}
+          {alternativeSuggestions.length > 0 && onApplyCandidate && (
+            <div className="pt-2 border-t border-blue-200/60 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-600 font-semibold mr-0.5">Dự phòng phù hợp:</span>
+              {alternativeSuggestions.map((alt, idx) => (
+                <button
+                  key={alt.ktv.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onApplyCandidate(alt)}
+                  title={(alt.reasons || []).join(' • ') || alt.techStation?.name || ''}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-400 text-slate-700 hover:text-[#1B3A6B] font-medium transition-all cursor-pointer shadow-2xs"
+                >
+                  <span className="text-[10px] font-bold text-blue-600">#{idx + 2}</span>
+                  <span className="font-semibold">{alt.ktv.fullName}</span>
+                  <span className="text-slate-400">({alt.ktv.pendingOrderCount || 0} đơn)</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
