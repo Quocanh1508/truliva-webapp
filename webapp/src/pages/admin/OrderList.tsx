@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { getOrders, updateOrder, getKtvUsers, getStations, getOrderAuditLog, syncOrders, syncSingleOrder, getFiltersData, fetchApi, createOrder, searchCustomers, bulkAssignOrders, bulkCancelOrders } from '../../api/client';
-import { Search, ChevronLeft, ChevronRight, History, XCircle, Filter, RefreshCw, FileText, CheckCircle2, ClipboardCheck, Copy, UserPlus, Download, Wrench, Settings, FolderOpen, Building2, MapPin, Users, Calendar, Plus, AlertTriangle, ExternalLink, RotateCcw, Edit3, Tag, Trash2, User, Maximize2, Minimize2, Loader2, ShoppingBag } from 'lucide-react';
+import { getOrders, updateOrder, getKtvUsers, getStations, getOrderAuditLog, syncOrders, syncSingleOrder, getFiltersData, fetchApi, createOrder, searchCustomers, bulkAssignOrders, bulkCancelOrders, suggestSmartKtv } from '../../api/client';
+import { Search, ChevronLeft, ChevronRight, History, XCircle, Filter, RefreshCw, FileText, CheckCircle2, ClipboardCheck, Copy, UserPlus, Download, Wrench, Settings, FolderOpen, Building2, MapPin, Users, Calendar, Plus, AlertTriangle, ExternalLink, RotateCcw, Edit3, Tag, Trash2, User, Maximize2, Minimize2, Loader2, ShoppingBag, Phone } from 'lucide-react';
 import { WARRANTY_SERVICE_GROUPS, REPAIR_SERVICE_GROUPS, WORK_TYPE_SERVICES } from '../../utils/workTypes';
 import { useConfirm } from '../../context/ConfirmContext';
 import DateRangePicker from '../../components/DateRangePicker';
@@ -452,6 +452,17 @@ export default function OrderList() {
   const [showWarehouseDropdown, setShowWarehouseDropdown] = useState(false);
   const [tempItems, setTempItems] = useState<any[]>([]);
 
+  // Ảnh chụp giá trị form lúc mở modal sửa đơn:
+  // - assignInitialForm: giá trị form ban đầu -> phát hiện người dùng có thay đổi để nhắc bấm Lưu.
+  // - assignDispatchOrigRef: kho/trạm/KTV thật trong DB lúc mở -> chỉ gửi trường điều phối thực sự đổi,
+  //   tránh form cũ ghi đè phân công vừa được người khác lưu (sự cố đơn #6788).
+  const [assignInitialForm, setAssignInitialForm] = useState<Record<string, string> | null>(null);
+  const assignDispatchOrigRef = useRef<{ orderId: string; main: string; tech: string; ktv: string; warehouseId: string } | null>(null);
+  const assignInitialFormRef = useRef<Record<string, string> | null>(null);
+  assignInitialFormRef.current = assignInitialForm;
+  const assignFormLiveRef = useRef<Record<string, string>>({});
+  const requestCloseAssignModalRef = useRef<() => void>(() => {});
+
   // Bulk Assign States
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
@@ -497,6 +508,10 @@ export default function OrderList() {
   const [suggestedMain, setSuggestedMain] = useState<any>(null);
   const [suggestedTech, setSuggestedTech] = useState<any>(null);
   const [suggestedKtv, setSuggestedKtv] = useState<any>(null);
+  const [suggestedReasons, setSuggestedReasons] = useState<string[]>([]);
+  const [suggestedConfidence, setSuggestedConfidence] = useState<number | undefined>(undefined);
+  const [alternativeSuggestions, setAlternativeSuggestions] = useState<any[]>([]);
+  const [loadingSmartSuggest, setLoadingSmartSuggest] = useState(false);
 
   // Audit Log Modal
   const [auditModal, setAuditModal] = useState<{ isOpen: boolean; orderId: string } | null>(null);
@@ -1064,9 +1079,8 @@ export default function OrderList() {
           return;
         }
         if (assignModal?.isOpen) {
-          setAssignModal(null);
-          setIsAssignModalExpanded(false);
-          setIsAssignProductSelectOpen(false);
+          // Hỏi lại nếu form có thay đổi chưa lưu (hàm đọc state mới nhất qua ref)
+          requestCloseAssignModalRef.current();
           return;
         }
         if (activeDropdown !== null) {
@@ -1269,6 +1283,54 @@ export default function OrderList() {
       setKtvs([]);
     }
   }, [selectedTech, assignModal?.orderId]);
+
+  // Gợi ý KTV thông minh v2 (tự động cập nhật khi mở modal hoặc khi điều phối viên đổi Loại công việc)
+  const canSmartSuggest = hasPermission('ORDER_SMART_SUGGEST_KTV');
+  useEffect(() => {
+    if (!assignModal?.isOpen || !assignModal.order || !canSmartSuggest) return;
+    if (assignModal.order.adminStatus === 'hoàn thành') return;
+
+    const o = assignModal.order;
+    const sa = (o.shippingAddress && typeof o.shippingAddress === 'object') ? o.shippingAddress : {};
+    let cancelled = false;
+    setLoadingSmartSuggest(true);
+
+    suggestSmartKtv({
+      orderId: o.id,
+      workType: workType || o.workType || '',
+      province: sa.province_name || sa.province || o.customer?.provinceName || '',
+      district: sa.district_name || sa.district || o.customer?.districtName || '',
+      commune: sa.commune_name || sa.commnue_name || o.customer?.communeName || '',
+      fullAddress: sa.full_address || o.customer?.fullAddress || sa.address || '',
+      note: o.note || '',
+      phoneNumber: o.billPhoneNumber || sa.phone_number || o.customer?.phoneNumber || ''
+    })
+      .then((res: any) => {
+        if (cancelled || !res) return;
+        if (res.best) {
+          setSuggestedMain(res.best.mainStation || null);
+          setSuggestedTech(res.best.techStation || null);
+          setSuggestedKtv(res.best.ktv || null);
+          setSuggestedReasons(res.best.reasons || []);
+          setSuggestedConfidence(res.best.confidence);
+          setAlternativeSuggestions(res.alternatives || []);
+        } else {
+          setAlternativeSuggestions([]);
+          setSuggestedReasons([]);
+          setSuggestedConfidence(undefined);
+        }
+      })
+      .catch(() => {
+        // Giữ nguyên fallback gợi ý cục bộ nếu mạng chập chờn
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSmartSuggest(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [assignModal?.isOpen, assignModal?.orderId, workType, canSmartSuggest]);
 
   useEffect(() => {
     setKtvSearch('');
@@ -1493,29 +1555,96 @@ export default function OrderList() {
     }
   };
 
-  const openAssignModal = async (initialOrder: any) => {
-    const order = initialOrder;
+  // Chữ ký danh sách sản phẩm để so sánh form có bị đổi hay không
+  const assignItemsSignature = (items: any[]) => JSON.stringify((items || []).map((it: any) => [
+    (it.productName || '').trim(), (it.sku || '').trim(),
+    Number(it.quantity || 1), Number(it.price || 0), Number(it.discount || 0)
+  ]));
 
-    let initialMain = order.mainStationId || '';
-    let initialTech = order.techStationId || '';
-    const initialKtv = order.assignedKtvId || '';
+  // Giá trị hiện tại của form sửa đơn (cùng key với assignInitialForm)
+  const currentAssignForm: Record<string, string> = {
+    main: selectedMain || '',
+    tech: selectedTech || '',
+    ktv: selectedKtv || '',
+    warehouseId: selectedWarehouseId || '',
+    salesKtv: selectedSalesKtv || '',
+    workType: workType || '',
+    serviceType: serviceType || '',
+    appointmentDate: appointmentDate || '',
+    appointmentTime: appointmentTime || '',
+    rescheduleReason: rescheduleReason || '',
+    promoCode: assignPromoCode || '',
+    items: assignItemsSignature(tempItems)
+  };
+  assignFormLiveRef.current = currentAssignForm;
+  const isAssignFormDirty = !!assignModal?.isOpen && !!assignInitialForm &&
+    Object.keys(assignInitialForm).some(k => assignInitialForm[k] !== currentAssignForm[k]);
 
-    if (initialKtv && (!initialMain || !initialTech)) {
-      const ktvObj = allKtvs.find(k => k.id === initialKtv);
+  const closeAssignModal = () => {
+    setAssignModal(null);
+    setIsAssignProductSelectOpen(false);
+    setIsAssignModalExpanded(false);
+    setAssignInitialForm(null);
+    assignDispatchOrigRef.current = null;
+  };
+
+  // Đóng modal: nếu có thay đổi chưa lưu thì nhắc người dùng trước
+  const requestCloseAssignModal = async () => {
+    if (isSubmittingAssign) return;
+    if (isAssignFormDirty) {
+      const ok = await confirm({
+        title: 'Thay đổi chưa được lưu',
+        message: 'Bạn đã chỉnh sửa thông tin đơn nhưng chưa bấm "Lưu thông tin & Phân bổ". Đóng cửa sổ sẽ bỏ các thay đổi này.',
+        confirmText: 'Đóng, không lưu',
+        cancelText: 'Quay lại để lưu',
+        type: 'warning'
+      });
+      if (!ok) return;
+    }
+    closeAssignModal();
+  };
+  requestCloseAssignModalRef.current = requestCloseAssignModal;
+
+  // Trạm/KTV hiển thị ban đầu trên form: lấy từ đơn, thiếu trạm thì suy ra từ KTV đã gán
+  const computeInitialDispatch = (order: any) => {
+    let main = order.mainStationId || '';
+    let tech = order.techStationId || '';
+    const ktv = order.assignedKtvId || '';
+
+    if (ktv && (!main || !tech)) {
+      const ktvObj = allKtvs.find(k => k.id === ktv);
       if (ktvObj) {
-        if (!initialTech && ktvObj.techStationId) {
-          initialTech = ktvObj.techStationId;
+        if (!tech && ktvObj.techStationId) {
+          tech = ktvObj.techStationId;
         }
-        if (initialTech && !initialMain) {
+        if (tech && !main) {
           const mainObj = stations.find(s =>
-            s.techStations && s.techStations.some((ts: any) => ts.id === initialTech)
+            s.techStations && s.techStations.some((ts: any) => ts.id === tech)
           );
           if (mainObj) {
-            initialMain = mainObj.id;
+            main = mainObj.id;
           }
         }
       }
     }
+    return { main, tech, ktv };
+  };
+
+  // Giá trị kho/trạm/KTV thật trong DB của đơn (dùng để chỉ gửi trường điều phối thực sự đổi)
+  const getOrderDispatchValues = (order: any) => ({
+    orderId: String(order.id),
+    main: order.mainStationId || '',
+    tech: order.techStationId || '',
+    ktv: order.assignedKtvId || '',
+    warehouseId: order.warehouseId ? String(order.warehouseId) : ''
+  });
+
+  const openAssignModal = async (initialOrder: any) => {
+    const order = initialOrder;
+    // Bản đơn dùng để chọn kho mặc định; được thay bằng bản mới nhất khi làm mới từ server
+    let latestOrderForWarehouse: any = order;
+
+    const { main: initialMain, tech: initialTech, ktv: initialKtv } = computeInitialDispatch(order);
 
     setSelectedMain(initialMain);
     setSelectedTech(initialTech);
@@ -1620,14 +1749,35 @@ export default function OrderList() {
     setSuggestedMain(matchedMain);
     setSuggestedTech(matchedTech);
     setSuggestedKtv(bestKtv);
+    setSuggestedReasons([]);
+    setSuggestedConfidence(undefined);
+    setAlternativeSuggestions([]);
 
-    setTempItems(order.items ? order.items.map((it: any) => ({
+    const initialTempItems = order.items ? order.items.map((it: any) => ({
       productName: it.productName || it.rawData?.variation_info?.name || it.rawData?.name || 'Sản phẩm',
       sku: it.sku || it.rawData?.sku || '',
       quantity: it.quantity || 1,
       price: it.price || 0,
       discount: it.discount || 0
-    })) : []);
+    })) : [];
+    setTempItems(initialTempItems);
+
+    // Chụp giá trị ban đầu: kho được bổ sung trong applyWarehouseSelection bên dưới
+    assignDispatchOrigRef.current = getOrderDispatchValues(order);
+    setAssignInitialForm({
+      main: initialMain,
+      tech: initialTech,
+      ktv: initialKtv,
+      warehouseId: '',
+      salesKtv: order.salesKtvId || '',
+      workType: order.workType || '',
+      serviceType: order.serviceType || '',
+      appointmentDate: appDateStr,
+      appointmentTime: appTimeStr,
+      rescheduleReason: order.rescheduleReason || '',
+      promoCode: order.promoCode || '',
+      items: assignItemsSignature(initialTempItems)
+    });
 
     // Mở modal ngay lập tức để phản hồi tức thì (< 16ms) khi bấm nút Phân công
     setAssignModal({ isOpen: true, orderId: order.id, order });
@@ -1706,6 +1856,8 @@ export default function OrderList() {
       } else {
         setWarehouseSearch('');
       }
+      // Kho mặc định do hệ thống điền không tính là "người dùng thay đổi"
+      setAssignInitialForm(prev => (prev ? { ...prev, warehouseId: defaultWhId } : prev));
     };
 
     // Nếu đã có sẵn danh sách kho trong state, áp dụng ngay để UI không bị trễ
@@ -1723,9 +1875,10 @@ export default function OrderList() {
         const prods = invData.products || [];
         setWarehouses(whs);
         setProductsStock(prods);
-        // Đã áp kho ở trên: không áp lại, tránh đè lựa chọn người dùng vừa đổi
-        if (hadWarehouses) return;
-        applyWarehouseSelection(order, whs);
+        // Đã áp kho ở trên (hoặc modal đã đóng / chuyển đơn khác): không áp lại, tránh đè lựa chọn người dùng vừa đổi
+        if (hadWarehouses || assignDispatchOrigRef.current?.orderId !== String(order.id)) return;
+        // Dùng bản đơn mới nhất (nếu đã được làm mới từ server) để không áp lại kho cũ
+        applyWarehouseSelection(latestOrderForWarehouse, whs);
       })
       .catch(err => {
         console.error('Failed to load inventory stock info', err);
@@ -1740,6 +1893,28 @@ export default function OrderList() {
         const freshOrder = freshRes?.id ? freshRes : freshRes?.order;
         if (freshOrder) {
           setAssignModal(prev => (prev && prev.orderId === initialOrder.id ? { ...prev, order: freshOrder } : prev));
+
+          // Dữ liệu danh sách có thể đã cũ (vd: ĐPV vừa phân công). Nếu kho/trạm/KTV trên server khác
+          // giá trị form đang hiển thị VÀ người dùng chưa đụng vào các ô điều phối -> nạp giá trị mới vào form.
+          const orig = assignDispatchOrigRef.current;
+          const init = assignInitialFormRef.current;
+          const live = assignFormLiveRef.current;
+          const fresh = getOrderDispatchValues(freshOrder);
+          const serverChanged = !!orig && orig.orderId === fresh.orderId &&
+            (['main', 'tech', 'ktv', 'warehouseId'] as const).some(k => fresh[k] !== orig[k]);
+          const userTouchedDispatch = !init || (['main', 'tech', 'ktv', 'warehouseId'] as const).some(k => live[k] !== init[k]);
+          if (serverChanged && !userTouchedDispatch) {
+            const d = computeInitialDispatch(freshOrder);
+            setSelectedMain(d.main);
+            setSelectedTech(d.tech);
+            setSelectedKtv(d.ktv);
+            assignDispatchOrigRef.current = fresh;
+            setAssignInitialForm(prev => (prev ? { ...prev, main: d.main, tech: d.tech, ktv: d.ktv } : prev));
+            latestOrderForWarehouse = freshOrder;
+            if (fresh.warehouseId !== orig!.warehouseId) {
+              applyWarehouseSelection(freshOrder, warehousesRef.current);
+            }
+          }
         }
       })
       .catch(() => {});
@@ -1753,15 +1928,10 @@ export default function OrderList() {
     if (isCompletedOrder) {
       setIsSubmittingAssign(true);
       try {
+        // Đơn hoàn thành chỉ cho đổi KTV bán hàng: không gửi lại kho/trạm/KTV/lịch hẹn
+        // (gửi lại giá trị cũ có thể ghi đè dữ liệu vừa được người khác cập nhật)
         const payload: any = {
           adminStatus: 'hoàn thành',
-          workType: assignModal.order.workType || null,
-          serviceType: assignModal.order.serviceType || null,
-          appointmentTime: assignModal.order.appointmentTime || null,
-          mainStationId: assignModal.order.mainStationId || null,
-          techStationId: assignModal.order.techStationId || null,
-          assignedKtvId: assignModal.order.assignedKtvId || null,
-          warehouseId: assignModal.order.warehouseId || null,
         };
 
         if (selectedSalesKtv) {
@@ -1778,9 +1948,7 @@ export default function OrderList() {
           setOrders(prev => prev.map(o => o.id === res.order.id ? { ...o, ...res.order } : o));
         }
         alert('Cập nhật KTV bán hàng cho đơn hoàn thành thành công!');
-        setAssignModal(null);
-        setIsAssignProductSelectOpen(false);
-        setIsAssignModalExpanded(false);
+        closeAssignModal();
         fetchOrdersData({ silent: true });
         return;
       } catch (err: any) {
@@ -1918,15 +2086,31 @@ export default function OrderList() {
         payload.items = cleanTempItems;
       }
 
+      // Chỉ gửi kho/trạm/KTV khi người dùng THỰC SỰ đổi so với lúc form được nạp.
+      // Trường không đổi -> không gửi -> backend giữ nguyên giá trị đang có trong DB,
+      // kể cả khi người khác vừa phân công trong lúc form này đang mở (sự cố đơn #6788).
+      const dispatchOrig = assignDispatchOrigRef.current?.orderId === String(assignModal.orderId)
+        ? assignDispatchOrigRef.current
+        : getOrderDispatchValues(assignModal.order);
+      const isWarehouseChanged = (finalWarehouseId || '') !== dispatchOrig.warehouseId;
+
       if (hasAssignPermission) {
-        payload.mainStationId = selectedMain || null;
-        payload.techStationId = selectedTech || null;
-        payload.assignedKtvId = selectedKtv || null;
-        payload.adminStatus = selectedKtv ? 'đang thực hiện' : 'chờ xử lý';
-        payload.warehouseId = finalWarehouseId;
-        // Nếu trước đó đơn đã có KTV và ĐPV cố tình gỡ KTV:
-        if (assignModal.order.assignedKtvId && !selectedKtv) {
-          payload.isExplicitUnassign = true;
+        if ((selectedMain || '') !== dispatchOrig.main) {
+          payload.mainStationId = selectedMain || null;
+        }
+        if ((selectedTech || '') !== dispatchOrig.tech) {
+          payload.techStationId = selectedTech || null;
+        }
+        if ((selectedKtv || '') !== dispatchOrig.ktv) {
+          payload.assignedKtvId = selectedKtv || null;
+          payload.adminStatus = selectedKtv ? 'đang thực hiện' : 'chờ xử lý';
+          // Trước đó đơn đã có KTV và ĐPV cố tình gỡ KTV:
+          if (dispatchOrig.ktv && !selectedKtv) {
+            payload.isExplicitUnassign = true;
+          }
+        }
+        if (isWarehouseChanged) {
+          payload.warehouseId = finalWarehouseId;
         }
 
         // Bảo tồn và xử lý KTV bán hàng:
@@ -1941,14 +2125,9 @@ export default function OrderList() {
         }
       } else {
         // Tài khoản không có quyền phân bổ KTV (Sale / Hotline / Staff) chỉ sửa dịch vụ/sản phẩm:
-        // Bảo tồn nguyên vẹn KTV, Trạm, Kho và trạng thái ĐPV đã gán
-        if (assignModal.order.assignedKtvId) {
-          payload.assignedKtvId = assignModal.order.assignedKtvId;
-          payload.mainStationId = assignModal.order.mainStationId;
-          payload.techStationId = assignModal.order.techStationId;
-          payload.adminStatus = assignModal.order.adminStatus;
-          payload.warehouseId = assignModal.order.warehouseId;
-        } else {
+        // không gửi KTV/Trạm/trạng thái -> backend giữ nguyên phân bổ của ĐPV.
+        // Kho chỉ được đổi khi đơn chưa có KTV và người dùng thực sự chọn kho khác.
+        if (!dispatchOrig.ktv && isWarehouseChanged) {
           payload.warehouseId = finalWarehouseId;
         }
         if (selectedSalesKtv) {
@@ -1962,9 +2141,7 @@ export default function OrderList() {
       if (res?.order) {
         setOrders(prev => prev.map(o => o.id === res.order.id ? { ...o, ...res.order } : o));
       }
-      setAssignModal(null);
-      setIsAssignProductSelectOpen(false);
-      setIsAssignModalExpanded(false);
+      closeAssignModal();
       fetchOrdersData({ silent: true });
       getKtvUsers().then(data => setAllKtvs(data)).catch(() => {});
     } catch (err: any) {
@@ -2205,7 +2382,7 @@ export default function OrderList() {
         </div>
         
         {/* Right side: Auto Refresh */}
-        <div className="pb-1.5 pr-2" data-tour="orders-autorefresh">
+        <div className="pb-1.5 pr-2">
           <div 
             onClick={() => {
               if (canUseAutoRefresh) {
@@ -2276,7 +2453,7 @@ export default function OrderList() {
       {/* Toolbar */}
       <div className="flex flex-col bg-white border-b border-gray-200">
         <div className="flex flex-col md:flex-row justify-between items-stretch md:items-center px-4 py-3 gap-3">
-          <form onSubmit={handleSearch} data-tour="orders-search" className="relative w-full md:max-w-sm">
+          <form onSubmit={handleSearch} className="relative w-full md:max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
             <input
               type="text"
@@ -2301,7 +2478,6 @@ export default function OrderList() {
             {/* Tạo mới ca dịch vụ */}
             {hasPermission('ORDER_CREATE') && (
               <button
-                data-tour="orders-create"
                 onClick={openCreateModal}
                 className="flex items-center justify-center gap-1 md:gap-1.5 px-2 md:px-3 py-1.5 md:py-2 text-xs md:text-[13px] border border-transparent rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none font-semibold shadow-sm transition-colors whitespace-nowrap"
                 title="Tạo mới ca dịch vụ thủ công"
@@ -2315,7 +2491,6 @@ export default function OrderList() {
             {/* Đồng bộ từ Pancake button */}
             {hasPermission('ORDER_SYNC_PANCAKE') && (
               <button
-                data-tour="orders-sync"
                 onClick={handleSync}
                 disabled={syncing}
                 className={`flex items-center justify-center gap-1 md:gap-1.5 px-2 md:px-3 py-1.5 md:py-2 text-xs md:text-[13px] border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-50 focus:outline-none font-medium transition-colors whitespace-nowrap ${syncing ? 'opacity-60 cursor-not-allowed' : ''}`}
@@ -2330,7 +2505,6 @@ export default function OrderList() {
             {/* Xuất Excel button */}
             {canExportExcel && (
               <button
-                data-tour="orders-export"
                 onClick={handleExportExcel}
                 className="flex items-center justify-center gap-1 md:gap-1.5 px-2 md:px-3 py-1.5 md:py-2 text-xs md:text-[13px] border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-50 focus:outline-none font-medium transition-colors whitespace-nowrap"
                 title="Xuất file Excel danh sách đơn hàng theo bộ lọc đang chọn"
@@ -2344,7 +2518,6 @@ export default function OrderList() {
             {/* Bộ lọc button & popover container */}
             <div className="relative z-50">
               <button
-                data-tour="orders-filter"
                 onClick={() => toggleDropdown('main')}
                 className={`flex items-center justify-center gap-1 md:gap-1.5 px-2 md:px-3 py-1.5 md:py-2 text-xs md:text-[13px] border rounded-md font-medium transition-colors whitespace-nowrap ${
                   hasActiveFilters
@@ -3285,7 +3458,7 @@ export default function OrderList() {
       </div>
 
       {/* Quick Stats Summary */}
-      <div data-tour="orders-stats" className="grid grid-cols-2 md:grid-cols-6 gap-2.5 px-4 py-1.5 bg-gray-50 border-b border-gray-200">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 px-4 py-1.5 bg-gray-50 border-b border-gray-200">
         <div className="bg-white px-3 py-1.5 rounded-lg border border-gray-200 shadow-sm flex flex-row items-center justify-between">
           <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Tổng số đơn</span>
           <span className="text-[17px] font-bold text-gray-900">{stats.total}</span>
@@ -3315,7 +3488,7 @@ export default function OrderList() {
       {/* Floating Sticky Table Header */}
       {isStickyHeaderVisible && (
         <div
-          className="fixed z-40 bg-[#f8f9fa] shadow-md border-b border-gray-300 overflow-hidden pointer-events-auto select-none"
+          className="hidden md:block fixed z-40 bg-[#f8f9fa] shadow-md border-b border-gray-300 overflow-hidden pointer-events-auto select-none"
           style={{
             top: `${stickyTopOffset}px`,
             left: `${tableBounds.left}px`,
@@ -3416,11 +3589,227 @@ export default function OrderList() {
             {orders.length === 0 ? (
               <div className="text-center py-12 text-gray-400">Không tìm thấy yêu cầu nào</div>
             ) : (
-              <table ref={tableRef} data-tour="orders-table" className="min-w-[1300px] lg:w-full text-left text-[13px] border-collapse">
+              <>
+              {/* ── MOBILE (< 768px): danh sách dạng thẻ. Desktop vẫn dùng bảng bên dưới. ── */}
+              <div className="md:hidden flex flex-col gap-2.5 p-2.5 bg-gray-50">
+                {(currentUser?.role === 'ADMIN' || currentUser?.role === 'DEV' || currentUser?.role === 'COORDINATOR') && (
+                  <label className="flex items-center gap-2 px-1 text-[13px] text-gray-600 font-medium">
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 rounded text-blue-600"
+                      checked={orders.length > 0 && orders.every(o => selectedOrderIds.includes(o.id))}
+                      onChange={(e) => setSelectedOrderIds(e.target.checked ? orders.map(o => o.id) : [])}
+                    />
+                    Chọn tất cả ({orders.length})
+                  </label>
+                )}
+                {orders.map((order) => {
+                  const customerName = order.billFullName || order.customer?.fullName || 'Khách lẻ';
+                  const phone = order.billPhoneNumber || order.customer?.phoneNumber || '';
+                  const address = order.shippingAddress?.full_address || order.customer?.fullAddress || '';
+                  const rawProvince =
+                    order.shippingAddress?.province_name ||
+                    order.shippingAddress?.province ||
+                    order.customer?.provinceName ||
+                    order.customer?.province ||
+                    '';
+                  const provinceName = normalizeProvince(rawProvince) || rawProvince;
+                  const ktvName = order.assignedKtv?.fullName || 'Chưa gán';
+                  const stationName = order.mainStation?.name || order.assignedKtv?.techStation?.mainStation?.name || '';
+                  const techStationName = order.techStation?.name || order.assignedKtv?.techStation?.name || '';
+                  const hasKtv = !!(order.assignedKtvId || order.assignedKtv);
+                  const isPendingStatus = !order.adminStatus || order.adminStatus === 'chờ xử lý';
+                  const displayStatus = (hasKtv && isPendingStatus) ? 'đang thực hiện' : (order.adminStatus || 'chờ xử lý');
+                  const isClosed = order.adminStatus === 'hoàn thành' || order.adminStatus === 'hủy đơn';
+                  const isOverdue = !!order.appointmentTime && new Date(order.appointmentTime) < new Date() && !isClosed;
+                  const canSelect = currentUser?.role === 'ADMIN' || currentUser?.role === 'DEV' || currentUser?.role === 'COORDINATOR';
+                  const actionBtn = 'flex items-center justify-center gap-1.5 min-h-[40px] px-3 rounded-lg border text-[13px] font-semibold active:scale-95 transition';
+
+                  return (
+                    <div key={order.id} className={`bg-white rounded-xl border shadow-sm overflow-hidden ${selectedOrderIds.includes(order.id) ? 'border-blue-400 ring-1 ring-blue-200' : 'border-gray-200'}`}>
+                      {/* Đầu thẻ: chọn + mã đơn + trạng thái */}
+                      <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-100 bg-gray-50/70">
+                        {canSelect && (
+                          <input
+                            type="checkbox"
+                            className="w-5 h-5 rounded text-blue-600 shrink-0"
+                            checked={selectedOrderIds.includes(order.id)}
+                            onChange={(e) => setSelectedOrderIds(e.target.checked
+                              ? [...selectedOrderIds, order.id]
+                              : selectedOrderIds.filter(id => id !== order.id))}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idStr = formatOrderId(order.pancakeOrderId);
+                            copyToClipboard(idStr);
+                            alert(`Đã sao chép mã đơn: ${idStr}`);
+                          }}
+                          className="font-bold text-[14px] text-gray-900 bg-transparent"
+                        >
+                          {formatOrderId(order.pancakeOrderId)}
+                        </button>
+                        {order.promoCode && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                            <Tag size={11} /> {order.promoCode}
+                          </span>
+                        )}
+                        <span className={`ml-auto shrink-0 text-[12px] font-bold px-2 py-0.5 rounded text-white capitalize ${getStatusStyle(displayStatus)}`}>
+                          {displayStatus === 'đang thực hiện' ? 'đã phân công' : displayStatus}
+                        </span>
+                      </div>
+
+                      <div className="px-3 py-2.5 space-y-2 text-[13px] text-gray-700">
+                        {/* Khách hàng */}
+                        <div>
+                          <div className="font-bold text-[15px] text-gray-900 break-words">{customerName}</div>
+                          {phone && (
+                            <div className="flex items-center gap-2 mt-1">
+                              <a href={`tel:${phone}`} className="inline-flex items-center gap-1.5 font-bold text-blue-700 text-[14px]">
+                                <Phone size={14} /> {phone}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => { copyToClipboard(phone); alert(`Đã sao chép SĐT: ${phone}`); }}
+                                className="p-1.5 text-gray-400 bg-transparent"
+                                aria-label="Sao chép số điện thoại"
+                              >
+                                <Copy size={14} />
+                              </button>
+                            </div>
+                          )}
+                          {address && <div className="text-gray-500 text-[12px] leading-snug mt-0.5 break-words">{address}</div>}
+                          {provinceName && (
+                            <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200/60 rounded px-1.5 py-0.5">
+                              📍 {provinceName}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Lịch hẹn */}
+                        <div className={`text-[13px] font-semibold ${order.appointmentTime ? (isOverdue ? 'text-red-600' : 'text-blue-700') : 'text-gray-400 italic font-normal'}`}>
+                          {order.appointmentTime
+                            ? <>📅 {new Date(order.appointmentTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} {new Date(order.appointmentTime).toLocaleDateString('vi-VN')}{isOverdue && ' (quá hẹn)'}</>
+                            : 'Chưa hẹn lịch'}
+                        </div>
+                        {order.rescheduleReason && (
+                          <div className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200/60 rounded px-2 py-1 break-words">
+                            ⚠️ <b>Lý do hẹn lại:</b> {order.rescheduleReason}
+                          </div>
+                        )}
+                        {order.adminStatus === 'hủy đơn' && order.cancelReason && (
+                          <div className="text-[12px] text-red-800 bg-red-50 border border-red-200/60 rounded px-2 py-1 break-words">
+                            🚫 <b>Lý do hủy:</b> {order.cancelReason}
+                          </div>
+                        )}
+
+                        {/* Công việc & sản phẩm */}
+                        <div className="text-[12px] leading-snug">
+                          <span className="text-gray-500">CV: </span>
+                          <span className="font-semibold text-blue-800">{order.workType || 'Chưa xác định'}</span>
+                          {order.serviceType && order.serviceType !== 'Công việc đã bao gồm dịch vụ' && (
+                            <span className="text-gray-500"> ({order.serviceType})</span>
+                          )}
+                          {order.items && order.items.length > 0 && (
+                            <div className="mt-1 space-y-0.5 text-gray-800">
+                              {order.items.map((item: any, i: number) => (
+                                <div key={item.id || i} className="break-words">
+                                  📦 {item.productName || item.rawData?.variation_info?.name || item.rawData?.name || 'Sản phẩm'} (x{item.quantity})
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {order.moneyToCollect > 0 && (
+                            <div className="text-emerald-700 font-bold text-[13px] mt-1">
+                              Thu: {order.moneyToCollect.toLocaleString('vi-VN')} đ
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Trạm - KTV */}
+                        <div className="text-[12px] bg-gray-50 rounded-lg px-2.5 py-1.5">
+                          <div><span className="text-gray-500">Trạm:</span> <b className="text-gray-800">{stationName || 'Chưa phân trạm'}</b>{techStationName && <span className="text-gray-600"> · {techStationName}</span>}</div>
+                          <div><span className="text-gray-500">KTV:</span> <b className="text-gray-800">{ktvName}</b></div>
+                          {order.salesKtv && <div><span className="text-gray-500">Bán:</span> <b className="text-emerald-800">{order.salesKtv.fullName}</b></div>}
+                          {order.ktvCalledAt && (
+                            <div className="text-emerald-700">📞 Đã gọi khách {new Date(order.ktvCalledAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} {new Date(order.ktvCalledAt).toLocaleDateString('vi-VN')}</div>
+                          )}
+                        </div>
+
+                        {/* Ghi chú */}
+                        {order.note && (
+                          <div className="text-[12px] text-gray-700 italic whitespace-pre-wrap break-words leading-relaxed border-l-2 border-gray-200 pl-2 line-clamp-4">
+                            {order.note}
+                          </div>
+                        )}
+
+                        {order.pancakeCreatedAt && (
+                          <div className="text-[11px] text-gray-400">
+                            Tạo lúc {new Date(order.pancakeCreatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(order.pancakeCreatedAt).toLocaleDateString('vi-VN')}
+                            {order.rawData?.creator?.name && <> · {order.rawData.creator.name}</>}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Thao tác: nút lớn, dễ bấm */}
+                      <div className="flex flex-col gap-2 px-3 py-2.5 border-t border-gray-100">
+                        {!isViewOnlyStaff && (
+                          <div className="flex gap-2">
+                            <button onClick={() => openAssignModal(order)} className={`${actionBtn} flex-1 whitespace-nowrap bg-blue-600 border-blue-600 text-white`}>
+                              <UserPlus size={16} /> Phân công
+                            </button>
+                            {!isClosed && ['ADMIN', 'COORDINATOR', 'DEV', 'SALER'].includes(currentUser?.role || '') && (
+                              <button onClick={() => navigate('/ktv/report', { state: { order } })} className={`${actionBtn} flex-1 whitespace-nowrap bg-emerald-50 border-emerald-200 text-emerald-700`}>
+                                <ClipboardCheck size={16} /> Báo cáo
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex gap-2 [&>button]:flex-1">
+                        <button onClick={() => handleCopyOrderInfo(order)} className={`${actionBtn} bg-white border-gray-200 text-indigo-600`} aria-label="Copy thông tin">
+                          <Copy size={16} />
+                        </button>
+                        {!isViewOnlyStaff && order.pancakeOrderId < 0 && (
+                          <button onClick={() => openEditManualOrderModal(order)} className={`${actionBtn} bg-white border-gray-200 text-amber-600`} aria-label="Chỉnh sửa ca tự tạo">
+                            <Edit3 size={16} />
+                          </button>
+                        )}
+                        {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
+                          <button onClick={() => handleSyncSingle(order.id)} disabled={syncing} className={`${actionBtn} bg-white border-gray-200 text-blue-600`} aria-label="Đồng bộ lại từ Pancake">
+                            <RefreshCw size={16} className={syncing ? 'animate-spin' : ''} />
+                          </button>
+                        )}
+                        {order.serviceReports && order.serviceReports.length > 0 && (
+                          <button onClick={() => navigate(`/admin/reports?search=${encodeURIComponent(formatOrderId(order.pancakeOrderId))}`)} className={`${actionBtn} bg-white border-gray-200 text-teal-600`} aria-label="Xem báo cáo của KTV">
+                            <FileText size={16} />
+                          </button>
+                        )}
+                        <button onClick={() => openAuditModal(order.id)} className={`${actionBtn} bg-white border-gray-200 text-gray-500`} aria-label="Lịch sử thay đổi đơn">
+                          <History size={16} />
+                        </button>
+                        {!isViewOnlyStaff && !isClosed && (
+                          <button onClick={() => handleStatusChange(order.id, 'hủy đơn')} className={`${actionBtn} bg-white border-red-200 text-red-600`} aria-label="Hủy đơn hàng">
+                            <XCircle size={16} />
+                          </button>
+                        )}
+                        {!isViewOnlyStaff && isClosed && (
+                          <button onClick={() => handleReopenOrder(order)} className={`${actionBtn} bg-white border-amber-200 text-amber-600`} aria-label="Mở lại đơn">
+                            <RotateCcw size={16} />
+                          </button>
+                        )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <table ref={tableRef} className="hidden md:table min-w-[1300px] lg:w-full text-left text-[13px] border-collapse">
             <thead ref={realTheadRef} className="bg-[#f8f9fa] border-b border-gray-200">
               <tr className="bg-[#f8f9fa] text-gray-700 font-bold border-b border-gray-200">
                 {(currentUser?.role === 'ADMIN' || currentUser?.role === 'DEV' || currentUser?.role === 'COORDINATOR') && (
-                  <th data-tour="orders-select-all" className="px-4 py-2.5 w-[40px] text-center bg-[#f8f9fa] sticky top-0 z-30 border-b border-gray-200">
+                  <th className="px-4 py-2.5 w-[40px] text-center bg-[#f8f9fa] sticky top-0 z-30 border-b border-gray-200">
                     <input
                       type="checkbox"
                       className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
@@ -3674,11 +4063,10 @@ export default function OrderList() {
 
                     {/* 5. Thao tác */}
                     <td className="px-4 py-2 align-top">
-                      <div data-tour={idx === 0 ? 'orders-row-actions' : undefined} className="flex items-center justify-center flex-wrap gap-1.5">
+                      <div className="flex items-center justify-center flex-wrap gap-1.5">
                         {/* Phân công */}
                         {!isViewOnlyStaff && (
                           <button
-                            data-tour="orders-action-assign"
                             onClick={() => openAssignModal(order)}
                             className="p-1.5 text-blue-600 hover:bg-blue-50 rounded border border-transparent hover:border-blue-100 transition-colors"
                             title="Phân loại & Phân công"
@@ -3690,7 +4078,6 @@ export default function OrderList() {
                         {/* Sửa đơn tự tạo */}
                         {!isViewOnlyStaff && order.pancakeOrderId < 0 && (
                           <button
-                            data-tour="orders-action-edit"
                             onClick={() => openEditManualOrderModal(order)}
                             className="p-1.5 text-amber-600 hover:bg-amber-50 rounded border border-transparent hover:border-amber-100 transition-colors"
                             title="Chỉnh sửa ca tự tạo"
@@ -3702,7 +4089,6 @@ export default function OrderList() {
                         {/* Đồng bộ đơn từ Pancake */}
                         {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
                           <button
-                            data-tour="orders-action-sync-single"
                             onClick={() => handleSyncSingle(order.id)}
                             className="p-1.5 text-blue-600 hover:bg-blue-50 rounded border border-transparent hover:border-blue-100 transition-colors cursor-pointer"
                             title="Đồng bộ lại từ Pancake"
@@ -3717,7 +4103,6 @@ export default function OrderList() {
                           ['ADMIN', 'COORDINATOR', 'DEV', 'SALER'].includes(currentUser?.role || '')
                         ) && (
                           <button
-                            data-tour="orders-action-report"
                             onClick={() => navigate('/ktv/report', { state: { order } })}
                             className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded border border-transparent hover:border-emerald-100 transition-colors"
                             title="Báo cáo hoàn thành ca"
@@ -3728,7 +4113,6 @@ export default function OrderList() {
  
                         {/* Copy nhanh thông tin đi Zalo */}
                         <button
-                          data-tour="orders-action-copy"
                           onClick={() => handleCopyOrderInfo(order)}
                           className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded border border-transparent hover:border-indigo-100 transition-colors"
                           title="Copy thông tin"
@@ -3740,7 +4124,6 @@ export default function OrderList() {
                         {/* Hủy đơn (chỉ hiện khi chưa hoàn thành/hủy) */}
                         {!isViewOnlyStaff && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
                           <button
-                            data-tour="orders-action-cancel"
                             onClick={() => handleStatusChange(order.id, 'hủy đơn')}
                             className="p-1.5 text-red-600 hover:bg-red-50 rounded border border-transparent hover:border-red-100 transition-colors"
                             title="Hủy đơn hàng"
@@ -3752,7 +4135,6 @@ export default function OrderList() {
                         {/* Mở lại đơn (Khôi phục lại tính năng mở lại đơn hàng) */}
                         {!isViewOnlyStaff && (order.adminStatus === 'hoàn thành' || order.adminStatus === 'hủy đơn') && (
                           <button
-                            data-tour="orders-action-reopen"
                             onClick={() => handleReopenOrder(order)}
                             className="p-1.5 text-amber-600 hover:bg-amber-50 rounded border border-transparent hover:border-amber-100 transition-colors"
                             title="Mở lại đơn (Về Chờ xử lý & xóa phân công)"
@@ -3766,7 +4148,6 @@ export default function OrderList() {
                         {/* Xem báo cáo dịch vụ (nếu có) */}
                         {order.serviceReports && order.serviceReports.length > 0 && (
                           <button
-                            data-tour="orders-action-view-report"
                             onClick={() => navigate(`/admin/reports?search=${encodeURIComponent(formatOrderId(order.pancakeOrderId))}`)}
                             className="p-1.5 text-teal-600 hover:bg-teal-50 rounded border border-transparent hover:border-teal-100 transition-colors"
                             title="Xem báo cáo của KTV"
@@ -3777,7 +4158,6 @@ export default function OrderList() {
 
                         {/* Nhật ký lịch sử đơn */}
                         <button
-                          data-tour="orders-action-audit"
                           onClick={() => openAuditModal(order.id)}
                           className="p-1.5 text-gray-500 hover:bg-gray-100 rounded border border-transparent hover:border-gray-200 transition-colors"
                           title="Lịch sử thay đổi đơn"
@@ -3922,6 +4302,7 @@ export default function OrderList() {
               })}
             </tbody>
           </table>
+              </>
         )}
           </div>
         )}
@@ -4073,12 +4454,8 @@ export default function OrderList() {
                 >
                   {isAssignModalWide ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
                 </button>
-                <button 
-                  onClick={() => { 
-                    setAssignModal(null); 
-                    setIsAssignProductSelectOpen(false); 
-                    setIsAssignModalExpanded(false); 
-                  }} 
+                <button
+                  onClick={() => { requestCloseAssignModal(); }}
                   className="text-gray-400 hover:text-gray-600 transition-colors p-1 hover:bg-gray-100 rounded-lg"
                 >
                   <XCircle size={22} />
@@ -4699,17 +5076,29 @@ export default function OrderList() {
                   onKtvChange={(ktvId) => {
                     setSelectedKtv(ktvId);
                   }}
-                  suggestedMain={suggestedMain}
-                  suggestedTech={suggestedTech}
-                  suggestedKtv={suggestedKtv}
+                  suggestedMain={canSmartSuggest ? suggestedMain : null}
+                  suggestedTech={canSmartSuggest ? suggestedTech : null}
+                  suggestedKtv={canSmartSuggest ? suggestedKtv : null}
+                  suggestedReasons={canSmartSuggest ? suggestedReasons : []}
+                  suggestedConfidence={canSmartSuggest ? suggestedConfidence : undefined}
+                  alternativeSuggestions={canSmartSuggest ? alternativeSuggestions : []}
+                  loadingSuggestion={canSmartSuggest && loadingSmartSuggest}
                   onApplySuggestions={() => {
                     if (suggestedMain) setSelectedMain(suggestedMain.id);
                     if (suggestedTech) {
                       setSelectedTech(suggestedTech.id);
                       if (suggestedKtv) {
-                        setKtvs([suggestedKtv]);
+                        setKtvs(prev => prev.some(x => x.id === suggestedKtv.id) ? prev : [suggestedKtv, ...prev]);
                         setSelectedKtv(suggestedKtv.id);
                       }
+                    }
+                  }}
+                  onApplyCandidate={(cand) => {
+                    if (cand.mainStation) setSelectedMain(cand.mainStation.id);
+                    if (cand.techStation) setSelectedTech(cand.techStation.id);
+                    if (cand.ktv) {
+                      setKtvs(prev => prev.some(x => x.id === cand.ktv.id) ? prev : [cand.ktv, ...prev]);
+                      setSelectedKtv(cand.ktv.id);
                     }
                   }}
                 >
@@ -4740,26 +5129,37 @@ export default function OrderList() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end gap-3">
-              <button 
-                onClick={() => { 
-                  if (isSubmittingAssign) return;
-                  setAssignModal(null); 
-                  setIsAssignProductSelectOpen(false); 
-                  setIsAssignModalExpanded(false); 
-                }} 
+            <div className={`px-6 py-4 border-t flex flex-wrap items-center justify-end gap-3 transition-colors ${
+              isAssignFormDirty ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50'
+            }`}>
+              {isAssignFormDirty && !isSubmittingAssign && (
+                <div className="mr-auto flex items-center gap-2 text-[13px] font-medium text-amber-800">
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                  <span>
+                    Bạn có thay đổi chưa lưu. Nhấn <strong>
+                      {assignModal.order.adminStatus === 'hoàn thành' ? 'Cập nhật KTV bán hàng' : 'Lưu thông tin & Phân bổ'}
+                    </strong> để áp dụng.
+                  </span>
+                </div>
+              )}
+              <button
+                onClick={() => { requestCloseAssignModal(); }}
                 disabled={isSubmittingAssign}
                 className="px-4 py-2 bg-white border rounded text-gray-700 hover:bg-gray-100 disabled:opacity-50"
               >
                 Hủy
               </button>
-              <button 
-                onClick={submitAssign} 
+              <button
+                onClick={submitAssign}
                 disabled={isSubmittingAssign}
-                className={`px-5 py-2 rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer text-white flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
+                className={`px-5 py-2 rounded-xl text-sm font-semibold shadow-xs transition-all cursor-pointer text-white flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
                   assignModal.order.adminStatus === 'hoàn thành'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
                     : 'bg-blue-600 hover:bg-blue-700'
+                } ${
+                  isAssignFormDirty && !isSubmittingAssign
+                    ? 'ring-4 ring-amber-300 ring-offset-1 animate-pulse hover:animate-none'
+                    : ''
                 }`}
               >
                 {isSubmittingAssign && <Loader2 size={16} className="animate-spin" />}
