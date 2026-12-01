@@ -5,6 +5,7 @@ import { UserRole } from '@prisma/client';
 import prisma from '../config/database';
 import logger from '../utils/logger';
 import { requireAuth, requireCoordinatorOrAdmin, requirePermission } from '../middleware/authSession';
+import { copyKtvSalaryProfile } from '../services/salaryConfig';
 
 const router = Router();
 
@@ -519,21 +520,9 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
       });
       const newUserId: string = newUser.id;
 
-      // Kế thừa đơn giá KTV riêng (ktvServiceRates) từ người cũ sang người mới
-      const oldRates = await prisma.ktvServiceRate.findMany({
-        where: { userId: targetUser.id }
-      });
-      if (oldRates.length > 0) {
-        for (const r of oldRates) {
-          await prisma.ktvServiceRate.create({
-            data: {
-              userId: newUserId,
-              workType: r.workType,
-              rate: r.rate
-            }
-          }).catch(() => null);
-        }
-      }
+      // Kế thừa hồ sơ lương (đơn giá, trạm, phí km...) từ người cũ sang người mới, áp dụng từ tháng hiện tại
+      await copyKtvSalaryProfile(targetUser.id, newUserId, { id: req.user?.id, name: req.user?.fullName })
+        .catch((err: any) => logger.warn('Could not copy salary profile to successor', { error: err.message }));
 
       // Chuyển giao các đơn chưa hoàn thành (chờ xử lý, đang thực hiện) sang nhân sự mới
       const transferredOrders = await prisma.order.updateMany({
