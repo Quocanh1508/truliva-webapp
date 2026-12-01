@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { loadStationRates, checkIsOfficialTrulivaKtv } from './salaryService';
+import { monthKeyOf } from './salaryService';
+import { getSalaryConfigForMonth, resolveKtv } from './salaryConfig';
 import { computeCommissionsForMonth } from './commissionService';
 
 export interface SalaryExportFilters {
@@ -32,90 +33,35 @@ export interface SalaryExportContext {
 }
 
 /**
- * Lấy dữ liệu ma trận đơn giá toàn bộ KTV
+ * Đơn giá đang áp dụng cho từng KTV đang hoạt động theo cấu hình lương của tháng (sheet Ma_Tran_Don_Gia)
  */
-export async function getRatesMatrixData(): Promise<any[]> {
-  const customRates = await prisma.ktvServiceRate.findMany({
-    include: {
-      user: {
-        select: {
-          id: true,
-          fullName: true,
-          phoneNumber: true,
-          techStation: {
-            select: {
-              name: true,
-              mainStation: { select: { name: true } }
-            }
-          }
-        }
-      }
-    }
-  });
-
-  const stationRates = await loadStationRates();
-
+export async function getRatesMatrixData(month: string): Promise<any[]> {
+  const config = await getSalaryConfigForMonth(monthKeyOf(month));
   const allKtvs = await prisma.user.findMany({
     where: { role: 'KTV', isActive: true },
     select: {
       id: true,
       fullName: true,
       phoneNumber: true,
-      techStation: {
-        select: {
-          name: true,
-          mainStation: { select: { name: true } }
-        }
-      }
+      techStation: { select: { name: true, mainStation: { select: { name: true } } } }
     }
   });
 
-  const ratesByUserMap = new Map<string, Record<string, number>>();
-  for (const r of customRates) {
-    if (!ratesByUserMap.has(r.userId)) {
-      ratesByUserMap.set(r.userId, {});
-    }
-    ratesByUserMap.get(r.userId)![r.workType] = r.rate;
-  }
-
   return allKtvs.map(ktv => {
-    const ktvPhoneNorm = (ktv.phoneNumber || '').replace(/\D/g, '').replace(/^84/, '').replace(/^0/, '');
-    const stationRate = ktvPhoneNorm ? stationRates.get(ktvPhoneNorm) : null;
-    const customMap = ratesByUserMap.get(ktv.id) || {};
-
-    const isOfficialTrulivaKtv = checkIsOfficialTrulivaKtv(ktv);
-
-    const baseBaoHanh = isOfficialTrulivaKtv ? 60000 : (stationRate?.rates['baoHanh'] || 60000);
-    const baseSuaChua = customMap['suaChua'] ?? customMap['baoHanh'] ?? (stationRate?.rates['suaChua'] || baseBaoHanh);
-    const baseGiaoHang = isOfficialTrulivaKtv ? 20000 : (stationRate?.rates['giaoHang'] || 20000);
-    const baseLapDat = isOfficialTrulivaKtv ? 100000 : (stationRate?.rates['lapDat'] || 100000);
-    const baseGiaoLap = isOfficialTrulivaKtv ? 120000 : (stationRate?.rates['giaoHangLapDat'] || 120000);
-    const baseThayLoc = isOfficialTrulivaKtv ? 40000 : (stationRate?.rates['thayLoc'] || 40000);
-
-    const baseKmRate = stationRate?.kmRate || 3000;
-    const baseFreeKmThreshold = stationRate?.freeKmThreshold || 20;
-    const baseFreeKmThresholdTLSC = isOfficialTrulivaKtv ? 20 : (stationRate?.freeKmThresholdTLSC || 50);
-
+    const r = resolveKtv(config, ktv.id);
     return {
       userId: ktv.id,
       fullName: ktv.fullName,
       phoneNumber: ktv.phoneNumber,
-      stationName: ktv.techStation?.name || (stationRate ? stationRate.province : 'Không có'),
+      stationName: ktv.techStation?.name || r.station?.name || 'Không có',
       mainStationName: ktv.techStation?.mainStation?.name || 'Không có',
-      province: stationRate?.province || ktv.techStation?.name || 'Chưa cập nhật',
-      isOfficialTrulivaKtv,
-      rates: {
-        baoHanh: customMap['baoHanh'] ?? baseBaoHanh,
-        suaChua: customMap['suaChua'] ?? baseSuaChua,
-        giaoHang: customMap['giaoHang'] ?? baseGiaoHang,
-        lapDat: customMap['lapDat'] ?? baseLapDat,
-        giaoHangLapDat: customMap['giaoHangLapDat'] ?? baseGiaoLap,
-        thayLoc: customMap['thayLoc'] ?? baseThayLoc,
-        kmRate: customMap['kmRate'] ?? baseKmRate,
-        freeKmThreshold: customMap['freeKmThreshold'] ?? baseFreeKmThreshold,
-        freeKmThresholdTLSC: customMap['freeKmThresholdTLSC'] ?? baseFreeKmThresholdTLSC
-      },
-      hasCustomRates: Object.keys(customMap).length > 0
+      province: r.station?.name || ktv.techStation?.name || 'Chưa cập nhật',
+      salaryStationName: r.station?.name || '',
+      isOfficialTrulivaKtv: r.isOfficial,
+      noDistanceFee: r.noDistanceFee,
+      overtime: r.overtime,
+      rates: { ...r.rates, kmRate: r.kmRate, freeKmThreshold: r.freeKm, freeKmThresholdTLSC: r.freeKmTLSC },
+      hasCustomRates: Object.keys(config.ktvs[ktv.id]?.rates || {}).length > 0
     };
   });
 }
@@ -574,14 +520,14 @@ export function buildRatesSheet(workbook: ExcelJS.Workbook, ctx: SalaryExportCon
   });
 
   // Tiêu đề
-  wsRates.mergeCells('A1:P1');
+  wsRates.mergeCells('A1:T1');
   const titleCell = wsRates.getCell('A1');
-  titleCell.value = `MA TRẬN ĐƠN GIÁ DỊCH VỤ KỸ THUẬT VIÊN - TRULIVA`;
+  titleCell.value = `MA TRẬN ĐƠN GIÁ DỊCH VỤ KỸ THUẬT VIÊN - TRULIVA - THÁNG ${filters.month}`;
   titleCell.font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FF1B3A6B' } };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   wsRates.getRow(1).height = 35;
 
-  wsRates.mergeCells('A2:P2');
+  wsRates.mergeCells('A2:T2');
   const subCell = wsRates.getCell('A2');
   subCell.value = `Ngày xuất file: ${new Date().toLocaleDateString('vi-VN')} | Số KTV theo bộ lọc: ${filteredRates.length}/${ratesMatrix.length}`;
   subCell.font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FF64748B' } };
@@ -591,7 +537,8 @@ export function buildRatesSheet(workbook: ExcelJS.Workbook, ctx: SalaryExportCon
   const rateHeaders = [
     'STT', 'Họ và tên KTV', 'Số điện thoại', 'Trạm kỹ thuật', 'Trạm quản lý',
     'Giao hàng (VNĐ)', 'Bảo hành (VNĐ)', 'Sửa chữa (VNĐ)', 'Thay lọc (VNĐ)', 'Lắp đặt (VNĐ)', 'Giao + Lắp (VNĐ)',
-    'Cước km vượt (VNĐ/km)', 'Ngưỡng km chuẩn (km)', 'Ngưỡng km TLSC (km)', 'Đơn giá riêng?', 'Ghi chú phân loại'
+    'Cước km vượt (VNĐ/km)', 'Ngưỡng km chuẩn (km)', 'Ngưỡng km TLSC (km)', 'Đơn giá riêng?', 'Ghi chú phân loại',
+    'Tháo & lắp lại (VNĐ)', 'Biểu phí trạm', 'Không tính phí km', 'Cộng tăng ca'
   ];
   const headerRow = wsRates.addRow(rateHeaders);
   headerRow.height = 28;
@@ -627,16 +574,20 @@ export function buildRatesSheet(workbook: ExcelJS.Workbook, ctx: SalaryExportCon
       r.freeKmThreshold ?? 20,
       r.freeKmThresholdTLSC ?? (k.isOfficialTrulivaKtv ? 20 : 50),
       hasCustom ? 'CÓ (Tùy chỉnh)' : 'Mặc định',
-      k.isOfficialTrulivaKtv ? 'KTV Trực thuộc Truliva' : 'KTV Trạm Đối tác'
+      k.isOfficialTrulivaKtv ? 'KTV Trực thuộc Truliva' : 'KTV Trạm Đối tác',
+      r.thaoLapLai ?? 0,
+      k.salaryStationName || '',
+      k.noDistanceFee ? 'Có' : '',
+      k.overtime ? 'Có' : ''
     ]);
     row.height = 22;
 
     row.eachCell((cell, colNum) => {
       cell.alignment = {
         vertical: 'middle',
-        horizontal: colNum >= 6 && colNum <= 14 ? 'right' : colNum === 1 || colNum === 15 ? 'center' : 'left'
+        horizontal: (colNum >= 6 && colNum <= 14) || colNum === 17 ? 'right' : colNum === 1 || colNum === 15 || colNum >= 19 ? 'center' : 'left'
       };
-      if (colNum >= 6 && colNum <= 12) {
+      if ((colNum >= 6 && colNum <= 12) || colNum === 17) {
         cell.numFmt = '#,##0';
       } else if (colNum === 13 || colNum === 14) {
         cell.numFmt = '0';
@@ -656,9 +607,9 @@ export function buildRatesSheet(workbook: ExcelJS.Workbook, ctx: SalaryExportCon
   });
 
   const lastRateRow = 4 + filteredRates.length;
-  wsRates.autoFilter = `A4:P${Math.max(lastRateRow, 4)}`;
+  wsRates.autoFilter = `A4:T${Math.max(lastRateRow, 4)}`;
 
-  [6, 25, 15, 20, 20, 15, 15, 15, 15, 15, 15, 18, 16, 16, 16, 22].forEach((w, i) => {
+  [6, 25, 15, 20, 20, 15, 15, 15, 15, 15, 15, 18, 16, 16, 16, 22, 16, 22, 14, 12].forEach((w, i) => {
     wsRates.getColumn(i + 1).width = w;
   });
 }
