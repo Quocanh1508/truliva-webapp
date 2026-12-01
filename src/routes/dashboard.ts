@@ -2,8 +2,9 @@ import { Router, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireDashboardAccess } from '../middleware/authSession';
+import { requireAuth, requireDashboardAccess, requirePermission } from '../middleware/authSession';
 import { normalizeProvince, getProvinceSearchVariants } from '../utils/provinces';
+import { getDispatchFlowAnalytics } from '../services/smartDispatchService';
 
 const router = Router();
 
@@ -2001,6 +2002,21 @@ router.get('/overview', async (req: Request, res: Response): Promise<void> => {
   } catch (error: any) {
     logger.error('Get dashboard overview error', { error: error.message });
     res.status(500).json({ error: 'Lỗi lấy dữ liệu tổng quan' });
+  }
+});
+
+/**
+ * GET /api/dashboard/dispatch-flow
+ * Phân tích luồng phân đơn thực tế, hành vi điều phối viên, ma trận KTV theo địa bàn/công việc
+ * và hiệu quả thuật toán Gợi ý KTV thông minh (đã loại trừ tài khoản test Quốc Anh).
+ */
+router.get('/dispatch-flow', requirePermission('DASHBOARD_DISPATCH_FLOW_VIEW'), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const data = await getDispatchFlowAnalytics(req.query as Record<string, any>);
+    res.json(data);
+  } catch (error: any) {
+    logger.error('Get dashboard dispatch-flow error', { error: error.message });
+    res.status(500).json({ error: 'Lỗi lấy dữ liệu luồng phân đơn' });
   }
 });
 
