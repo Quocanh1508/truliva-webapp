@@ -66,7 +66,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    if (!decoded || !decoded.id) {
+    // Token đặt lại mật khẩu (có `sig`, ký cùng JWT_SECRET) không được dùng làm phiên đăng nhập
+    if (!decoded || !decoded.id || decoded.sig) {
       res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ' });
       return;
     }
