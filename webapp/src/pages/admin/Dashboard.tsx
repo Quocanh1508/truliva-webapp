@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getStations, getDispatchAnalysis, getKtvUsers, getProductQualityAnalysis, getRevenueAnalysis, getDashboardOverview } from '../../api/client';
+import { getStations, getDispatchAnalysis, getDispatchFlowAnalysis, getKtvUsers, getProductQualityAnalysis, getRevenueAnalysis, getDashboardOverview } from '../../api/client';
 import OverviewTab, { type OverviewData } from './dashboard/OverviewTab';
 import ProvinceMapTab from './dashboard/ProvinceMapTab';
+import DispatchFlowTab, { type DispatchFlowData } from './dashboard/DispatchFlowTab';
+import { usePermission } from '../../context/PermissionContext';
 import {
   FileText, CheckCircle, Clock, Building, MapPin,
   AlertTriangle, Info, Filter, AlertCircle, RefreshCw, TrendingUp,
-  ClipboardList, DollarSign, ArrowUpRight, ArrowDownRight, Award
+  ClipboardList, DollarSign, ArrowUpRight, ArrowDownRight, Award, GitBranch
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, Legend,
@@ -96,11 +98,12 @@ const getGroupedStats = (dailyStats: any[], mode: 'day' | 'week' | 'month') => {
   }).sort((a, b) => a.key.localeCompare(b.key));
 };
 
-type MainTab = 'overview' | 'performance' | 'productQuality' | 'revenue';
+type MainTab = 'overview' | 'dispatchFlow' | 'performance' | 'productQuality' | 'revenue';
 type PerfView = 'sla' | 'workload' | 'region' | 'station';
 
 const MAIN_TABS: { id: MainTab; label: string; icon: typeof ClipboardList }[] = [
   { id: 'overview', label: 'Tổng quan vận hành', icon: ClipboardList },
+  { id: 'dispatchFlow', label: 'Luồng phân đơn & Gợi ý KTV', icon: GitBranch },
   { id: 'performance', label: 'Hiệu suất', icon: Clock },
   { id: 'productQuality', label: 'Chất lượng sản phẩm', icon: AlertCircle },
   { id: 'revenue', label: 'Doanh thu', icon: DollarSign }
@@ -267,6 +270,10 @@ function MultiSelect({
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { hasPermission } = usePermission();
+  const canViewDispatchFlow = hasPermission('DASHBOARD_DISPATCH_FLOW_VIEW');
+  const visibleMainTabs = MAIN_TABS.filter(t => t.id !== 'dispatchFlow' || canViewDispatchFlow);
+
   // Tab đang mở được nhớ trong phiên (quay lại từ trang Đơn hàng không bị về tab đầu)
   const [activeTab, setActiveTabState] = useState<MainTab>(() => readSavedView().tab);
   const [perfView, setPerfViewState] = useState<PerfView>(() => readSavedView().perf);
@@ -304,7 +311,9 @@ export default function Dashboard() {
   const [qualityData, setQualityData] = useState<any>(null);
   const [revenueData, setRevenueData] = useState<any>(null);
   const [overviewData, setOverviewData] = useState<OverviewData | null>(null);
+  const [dispatchFlowData, setDispatchFlowData] = useState<DispatchFlowData | null>(null);
   const [loadingOverviewTab, setLoadingOverviewTab] = useState(false);
+  const [loadingDispatchFlow, setLoadingDispatchFlow] = useState(false);
   const [loadingQuality, setLoadingQuality] = useState(false);
   const [loadingRevenue, setLoadingRevenue] = useState(false);
 
@@ -464,6 +473,25 @@ export default function Dashboard() {
       .finally(() => { if (!cancelled) setLoadingOverviewTab(false); });
     return () => { cancelled = true; };
   }, [activeTab, startDate, endDate, selectedProvinces, selectedMainStations, selectedTechStations, selectedWorkTypes, selectedKtvIds]);
+
+  useEffect(() => {
+    if (activeTab !== 'dispatchFlow' || !canViewDispatchFlow) return;
+    let cancelled = false;
+    setLoadingDispatchFlow(true);
+    getDispatchFlowAnalysis({
+      startDate,
+      endDate,
+      province: selectedProvinces,
+      mainStationId: selectedMainStations,
+      techStationId: selectedTechStations,
+      workType: selectedWorkTypes,
+      assignedKtvId: selectedKtvIds
+    })
+      .then((data: DispatchFlowData) => { if (!cancelled) setDispatchFlowData(data); })
+      .catch(console.error)
+      .finally(() => { if (!cancelled) setLoadingDispatchFlow(false); });
+    return () => { cancelled = true; };
+  }, [activeTab, canViewDispatchFlow, startDate, endDate, selectedProvinces, selectedMainStations, selectedTechStations, selectedWorkTypes, selectedKtvIds]);
 
   useEffect(() => {
     setSelectedLateProvince('');
@@ -699,9 +727,9 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* TAB NAVIGATION — 4 nhóm chính */}
+      {/* TAB NAVIGATION — 5 nhóm chính */}
       <div className="flex items-center overflow-x-auto border-b border-gray-200 bg-gray-50/70 p-1.5 rounded-xl gap-1.5 scrollbar-none select-none" role="tablist">
-        {MAIN_TABS.map(t => {
+        {visibleMainTabs.map(t => {
           const Icon = t.icon;
           const isActive = activeTab === t.id;
           return (
@@ -759,6 +787,14 @@ export default function Dashboard() {
           loading={loadingOverviewTab}
           onOpenOrder={navigateToOrder}
           onOpenOrders={(statuses) => navigateToOrdersWithStatus(statuses, '', '')}
+        />
+      )}
+
+      {/* TAB CONTENT 0B: LUỒNG PHÂN ĐƠN & GỢI Ý KTV THÔNG MINH */}
+      {activeTab === 'dispatchFlow' && canViewDispatchFlow && (
+        <DispatchFlowTab
+          data={dispatchFlowData}
+          loading={loadingDispatchFlow}
         />
       )}
 
