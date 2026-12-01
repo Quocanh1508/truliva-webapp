@@ -7,7 +7,6 @@ import { syncOrderStatusToPancake, processOrderEvent } from '../services/orderPr
 import { syncRecentOrders, reconcileDraftOrders } from '../services/orderSyncScheduler';
 import { sendPushNotification } from '../services/notificationService';
 import { sendWebPushNotification } from '../services/webPushService';
-import { syncOrderInventoryState } from '../services/inventoryService';
 import { broadcastEvent } from '../services/websocketService';
 import ExcelJS from 'exceljs';
 import axios from 'axios';
@@ -1071,23 +1070,6 @@ export async function createManualOrder(req: Request, res: Response): Promise<vo
           feedback: `Đã chuyển thành ca dịch vụ M${Math.abs(nextManualId)}`
         }
       }).catch(console.error);
-    }
-
-    // Tích hợp đồng bộ tồn kho cục bộ
-    try {
-      const createdOrderItems = await prisma.orderItem.findMany({
-        where: { orderId: order.id }
-      });
-      await syncOrderInventoryState(order.id, null, {
-        adminStatus: order.adminStatus,
-        warehouseId: order.warehouseId,
-        items: createdOrderItems.map(item => ({
-          productName: item.productName || '',
-          quantity: item.quantity || 1
-        }))
-      });
-    } catch (invErr: any) {
-      logger.error('Lỗi khấu trừ kho khi tạo đơn thủ công', { orderId: order.id, error: invErr.message });
     }
 
     logger.info('Manual order created by admin', { orderId: order.id, pancakeOrderId: nextManualId, creator: req.user?.fullName });
@@ -2581,25 +2563,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
       logger.info(`Preserved service reports for cancelled order under Zero Hard-Delete Policy`, { orderId: id });
     }
 
-    // Ghi audit log và đồng bộ tồn kho cục bộ bất đồng bộ / song song
-    const newOrderItems = order.items || oldOrder.items || [];
-    syncOrderInventoryState(id, {
-      adminStatus: oldOrder.adminStatus,
-      warehouseId: oldOrder.warehouseId,
-      items: oldOrder.items.map(item => ({
-        productName: item.productName || '',
-        quantity: item.quantity || 1
-      }))
-    }, {
-      adminStatus: order.adminStatus,
-      warehouseId: order.warehouseId,
-      items: newOrderItems.map((item: any) => ({
-        productName: item.productName || '',
-        quantity: item.quantity || 1
-      }))
-    }).catch((invErr: any) => {
-      logger.error('Lỗi khấu trừ kho khi cập nhật đơn hàng', { orderId: id, error: invErr.message });
-    });
+    // Ghi audit log
 
     if (changes.length > 0) {
       let action = 'updated';
@@ -2993,23 +2957,6 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
           data: updateData,
         });
 
-        // Local inventory sync logic (non-blocking, reuse oldOrder.items since bulk assign doesn't change items)
-        const orderItemsSnapshot = oldOrder.items.map(item => ({
-          productName: item.productName || '',
-          quantity: item.quantity || 1
-        }));
-        syncOrderInventoryState(oldOrder.id, {
-          adminStatus: oldOrder.adminStatus,
-          warehouseId: oldOrder.warehouseId,
-          items: orderItemsSnapshot
-        }, {
-          adminStatus: updatedOrder.adminStatus,
-          warehouseId: updatedOrder.warehouseId,
-          items: orderItemsSnapshot
-        }).catch((invErr: any) => {
-          logger.error('Lỗi khấu trừ kho khi cập nhật đơn hàng hàng loạt', { orderId: oldOrder.id, error: invErr.message });
-        });
-
         // Audit Log
         let action = 'updated';
         if (updateData.adminStatus === 'hủy đơn') action = 'cancelled';
@@ -3124,27 +3071,6 @@ export async function bulkCancelOrders(req: Request, res: Response): Promise<voi
         data: { approvalStatus: 'REJECTED' }
       });
       logger.info(`Bulk cancel: preserved service reports under Zero Hard-Delete Policy`, { orderId: oldOrder.id });
-
-      // Đồng bộ tồn kho
-      try {
-        await syncOrderInventoryState(oldOrder.id, {
-          adminStatus: oldOrder.adminStatus,
-          warehouseId: oldOrder.warehouseId,
-          items: oldOrder.items.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        }, {
-          adminStatus: 'hủy đơn',
-          warehouseId: updatedOrder.warehouseId,
-          items: oldOrder.items.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        });
-      } catch (invErr: any) {
-        logger.error('Lỗi đồng bộ kho khi hủy đơn hàng loạt', { orderId: oldOrder.id, error: invErr.message });
-      }
 
       // Ghi audit log
       await prisma.auditLog.create({
