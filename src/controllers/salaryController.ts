@@ -2,12 +2,8 @@ import { Request, Response } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
 import ExcelJS from 'exceljs';
-import {
-  computeFullSalariesForMonth,
-  loadStationRates,
-  getRateType,
-  checkIsOfficialTrulivaKtv
-} from '../services/salaryService';
+import { computeFullSalariesForMonth, getRateType, monthKeyOf } from '../services/salaryService';
+import { getSalaryConfigVersion, sanitizeSalaryConfig, monthKeyToLabel, DEFAULT_SALARY_CONFIG } from '../services/salaryConfig';
 import { computeCommissionsForMonth } from '../services/commissionService';
 import {
   getRatesMatrixData,
@@ -245,7 +241,7 @@ export async function exportSalaries(req: Request, res: Response): Promise<void>
 
     const [rawSalaries, ratesMatrix, commissionsData] = await Promise.all([
       computeFullSalariesForMonth(month),
-      getRatesMatrixData(),
+      getRatesMatrixData(month),
       computeCommissionsForMonth(month)
     ]);
 
@@ -504,119 +500,103 @@ export async function exportSalaries(req: Request, res: Response): Promise<void>
   }
 }
 
-/**
- * GET /api/salaries/rates
- * Fetch matrix of custom service rates for all KTVs
- */
-export async function getKtvRates(req: Request, res: Response): Promise<void> {
-  try {
-    const result = await getRatesMatrixData();
-    const defaultRates = {
-      giaoHang: 20000,
-      baoHanh: 60000,
-      suaChua: 60000,
-      thayLoc: 40000,
-      lapDat: 100000,
-      giaoHangLapDat: 120000,
-      thaoLapLai: 160000,
-      kmRate: 3000,
-      freeKmThreshold: 20,
-      freeKmThresholdTLSC: 20
-    };
+const versionMeta = (v: any) => v && ({
+  id: v.id,
+  effectiveMonth: monthKeyToLabel(v.effectiveMonth),
+  note: v.note,
+  createdByName: v.createdByName,
+  createdAt: v.createdAt
+});
 
-    res.json({ success: true, defaultRates, matrix: result, data: result });
+/**
+ * GET /api/salaries/config?month=MM/YYYY
+ * Cấu hình lương đang hiệu lực cho tháng + danh sách nhân sự để gán hồ sơ lương
+ */
+export async function getSalaryConfig(req: Request, res: Response): Promise<void> {
+  try {
+    const month = String(req.query.month || '');
+    const key = monthKeyOf(month);
+    if (key === null) {
+      res.status(400).json({ error: 'Tháng không hợp lệ (MM/YYYY)' });
+      return;
+    }
+    const version = await getSalaryConfigVersion(key);
+    const config: any = version?.config || DEFAULT_SALARY_CONFIG;
+    const users = await prisma.user.findMany({
+      where: { OR: [{ role: 'KTV' }, { id: { in: Object.keys(config.ktvs || {}) } }] },
+      select: {
+        id: true, fullName: true, phoneNumber: true, role: true, isActive: true,
+        techStation: { select: { name: true, mainStation: { select: { name: true } } } }
+      },
+      orderBy: { fullName: 'asc' }
+    });
+    res.json({ month, version: versionMeta(version), config, users });
   } catch (error: any) {
-    logger.error('Error fetching KTV rates matrix', { error: error.message });
-    res.status(500).json({ error: 'Lỗi khi tải bảng ma trận đơn giá KTV' });
+    logger.error('Error fetching salary config', { error: error.message });
+    res.status(500).json({ error: 'Lỗi khi tải cấu hình lương' });
   }
 }
 
 /**
- * POST /api/salaries/rates
- * Update single rate entry or batch rate matrix for KTVs
+ * GET /api/salaries/config/versions
  */
-export async function updateKtvRate(req: Request, res: Response): Promise<void> {
+export async function getSalaryConfigVersions(_req: Request, res: Response): Promise<void> {
   try {
-    const { rates, userId, workType, rate } = req.body;
+    const versions = await prisma.salaryConfigVersion.findMany({
+      select: { id: true, effectiveMonth: true, note: true, createdByName: true, createdAt: true },
+      orderBy: [{ effectiveMonth: 'desc' }, { createdAt: 'desc' }],
+      take: 200
+    });
+    res.json({ versions: versions.map(versionMeta) });
+  } catch (error: any) {
+    logger.error('Error listing salary config versions', { error: error.message });
+    res.status(500).json({ error: 'Lỗi khi tải lịch sử cấu hình lương' });
+  }
+}
 
-    // 1. Batch update: { rates: [ { userId, workType, rate }, ... ] }
-    if (Array.isArray(rates)) {
-      if (rates.length === 0) {
-        res.json({ success: true, message: 'Không có thay đổi nào cần lưu' });
-        return;
-      }
-
-      await prisma.$transaction(async (tx) => {
-        for (const item of rates) {
-          const uId = item.userId;
-          const wType = item.workType;
-          const rNum = Number(item.rate);
-
-          if (!uId || !wType || isNaN(rNum)) continue;
-
-          if (rNum < 0) {
-            await tx.ktvServiceRate.deleteMany({
-              where: { userId: uId, workType: wType }
-            });
-            continue;
-          }
-
-          await tx.ktvServiceRate.upsert({
-            where: {
-              userId_workType: { userId: uId, workType: wType }
-            },
-            update: {
-              rate: rNum,
-              updatedAt: new Date()
-            },
-            create: {
-              userId: uId,
-              workType: wType,
-              rate: rNum
-            }
-          });
-        }
-      });
-
-      res.json({ success: true, message: `Đã lưu thay đổi ma trận đơn giá cho ${rates.length} mục thành công!` });
+/**
+ * POST /api/salaries/config  { effectiveMonth: "MM/YYYY", note, config }
+ * Lưu phiên bản cấu hình mới, áp dụng từ effectiveMonth cho tới khi có phiên bản sau
+ */
+export async function saveSalaryConfig(req: Request, res: Response): Promise<void> {
+  try {
+    const key = monthKeyOf(String(req.body?.effectiveMonth || ''));
+    if (key === null) {
+      res.status(400).json({ error: 'Tháng áp dụng không hợp lệ (MM/YYYY)' });
       return;
     }
-
-    // 2. Single update: { userId, workType, rate }
-    if (!userId || !workType || rate === undefined) {
-      res.status(400).json({ error: 'Thiếu thông tin (userId, workType, rate) hoặc danh sách rates' });
+    let config;
+    try {
+      config = sanitizeSalaryConfig(req.body?.config);
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
       return;
     }
-
-    const rateNum = Number(rate);
-
-    if (rateNum < 0) {
-      await prisma.ktvServiceRate.deleteMany({
-        where: { userId, workType }
-      });
-      res.json({ success: true, message: 'Đã khôi phục đơn giá mặc định' });
-      return;
-    }
-
-    const record = await prisma.ktvServiceRate.upsert({
-      where: {
-        userId_workType: { userId, workType }
-      },
-      update: {
-        rate: rateNum,
-        updatedAt: new Date()
-      },
-      create: {
-        userId,
-        workType,
-        rate: rateNum
+    const note = String(req.body?.note || '').trim().slice(0, 500) || null;
+    const version = await prisma.salaryConfigVersion.create({
+      data: {
+        effectiveMonth: key,
+        config: config as any,
+        note,
+        createdById: req.user?.id || null,
+        createdByName: req.user?.fullName || null
       }
     });
-
-    res.json({ success: true, message: 'Cập nhật đơn giá thành công', data: record });
+    await prisma.auditLog.create({
+      data: {
+        entityType: 'SalaryConfigVersion',
+        entityId: version.id,
+        action: 'created',
+        changes: { effectiveMonth: monthKeyToLabel(key), note },
+        userId: req.user?.id || 'admin',
+        userName: req.user?.fullName || 'Admin'
+      }
+    });
+    logger.info('Salary config version saved', { id: version.id, effectiveMonth: monthKeyToLabel(key), by: req.user?.id });
+    res.json({ success: true, version: versionMeta(version) });
   } catch (error: any) {
-    logger.error('Error updating KTV rate', { error: error.message });
-    res.status(500).json({ error: 'Lỗi khi cập nhật đơn giá KTV' });
+    logger.error('Error saving salary config', { error: error.message });
+    res.status(500).json({ error: 'Lỗi khi lưu cấu hình lương' });
   }
 }
 
@@ -793,27 +773,6 @@ export async function updateBaseCost(req: Request, res: Response): Promise<void>
   } catch (error: any) {
     logger.error('Update base cost error', { error: error.message });
     res.status(500).json({ error: 'Lỗi cập nhật chi phí ca' });
-  }
-}
-
-/**
- * DELETE /api/salaries/rates/:userId
- * Reset custom service rates for a KTV back to defaults
- */
-export async function resetKtvRates(req: Request, res: Response): Promise<void> {
-  try {
-    const { userId } = req.params;
-    await prisma.ktvServiceRate.deleteMany({
-      where: { userId: String(userId) }
-    });
-
-    res.json({
-      success: true,
-      message: 'Đã khôi phục đơn giá chuẩn cho KTV thành công'
-    });
-  } catch (error: any) {
-    logger.error('Reset KTV service rates error', { error: error.message });
-    res.status(500).json({ error: 'Lỗi khi khôi phục đơn giá KTV' });
   }
 }
 
