@@ -350,6 +350,39 @@ export const getDispatchAnalysis = async (params: Record<string, any> = {}) => {
   return fetchApi(q ? `/dashboard/dispatch-analysis?${q}` : '/dashboard/dispatch-analysis');
 };
 
+export const getDispatchFlowAnalysis = async (params: Record<string, any> = {}) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      if (Array.isArray(value)) {
+        if (value.length > 0) {
+          query.append(key, value.join(','));
+        }
+      } else {
+        query.append(key, String(value));
+      }
+    }
+  }
+  const q = query.toString();
+  return fetchApi(q ? `/dashboard/dispatch-flow?${q}` : '/dashboard/dispatch-flow');
+};
+
+export const suggestSmartKtv = async (payload: {
+  orderId?: string;
+  workType?: string;
+  province?: string;
+  district?: string;
+  commune?: string;
+  fullAddress?: string;
+  note?: string;
+  phoneNumber?: string;
+}) => {
+  return fetchApi('/orders/smart-suggest', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+};
+
 export const getProductQualityAnalysis = async (params: Record<string, any> = {}) => {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
