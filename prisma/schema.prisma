@@ -521,7 +521,21 @@ model SalaryRecord {
   @@map("salary_records")
 }
 
-// ── Cấu hình đơn giá công dịch vụ theo KTV ──
+// ── Cấu hình tính lương theo phiên bản: tháng M dùng bản có effectiveMonth lớn nhất ≤ M (cùng tháng thì bản mới nhất) ──
+model SalaryConfigVersion {
+  id             String   @id @default(uuid())
+  effectiveMonth Int      @map("effective_month")   // năm*12 + tháng (VD 11/2026 = 24323)
+  config         Json                                // SalaryConfig: bảng giá mặc định, phí km, tăng ca, hoa hồng, biểu phí trạm, hồ sơ từng KTV
+  note           String?
+  createdById    String?  @map("created_by_id")
+  createdByName  String?  @map("created_by_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([effectiveMonth])
+  @@map("salary_config_versions")
+}
+
+// ── (Cũ) Đơn giá công dịch vụ theo KTV: chỉ còn là nguồn cho phiên bản cấu hình lương đầu tiên, không còn được đọc khi tính lương ──
 model KtvServiceRate {
   id          String   @id @default(uuid())
   userId      String   @map("user_id")
