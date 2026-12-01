@@ -5,7 +5,6 @@ import { syncOrderWarehouseToPancake } from '../services/pancakeWarehouseSync';
 import { syncOrderStatusToPancake } from '../services/orderProcessor';
 import { sendPushNotification } from '../services/notificationService';
 import { sendWebPushNotification } from '../services/webPushService';
-import { syncOrderInventoryState } from '../services/inventoryService';
 import { activateSerialWarranty, syncSerialFromReport } from '../services/warrantyService';
 import ExcelJS from 'exceljs';
 import axios from 'axios';
@@ -386,33 +385,10 @@ export async function createReport(req: Request, res: Response): Promise<void> {
               warehouseInfo: targetWarehouseId ? { id: targetWarehouseId, name: targetWarehouseName } : undefined
             };
 
-            const updatedOrder = await prisma.order.update({
+            await prisma.order.update({
               where: { id: orderId },
               data: orderUpdateData,
             });
-
-            try {
-              const newOrderItems = await prisma.orderItem.findMany({
-                where: { orderId }
-              });
-              await syncOrderInventoryState(orderId, {
-                adminStatus: oldOrder.adminStatus,
-                warehouseId: oldOrder.warehouseId,
-                items: oldOrder.items.map(item => ({
-                  productName: item.productName || '',
-                  quantity: item.quantity || 1
-                }))
-              }, {
-                adminStatus: updatedOrder.adminStatus,
-                warehouseId: updatedOrder.warehouseId,
-                items: newOrderItems.map(item => ({
-                  productName: item.productName || '',
-                  quantity: item.quantity || 1
-                }))
-              });
-            } catch (invErr: any) {
-              logger.error('Lỗi giữ kho khi chuyển đơn qua chờ duyệt', { orderId, error: invErr.message });
-            }
 
             const orderCode = formatOrderCode(oldOrder.pancakeOrderId);
             const ktvTitle = 'Báo cáo đang chờ duyệt';
@@ -608,37 +584,10 @@ export async function createReport(req: Request, res: Response): Promise<void> {
               orderUpdateData.assignedKtvId = assignedKtvId || null;
             }
 
-            const updatedOrder = await prisma.order.update({
+            await prisma.order.update({
               where: { id: orderId },
               data: orderUpdateData,
             });
-
-            const isPancakeOrder = oldOrder.pancakeOrderId > 0;
-            const shouldSyncInventory = userRole === 'KTV' || (isPancakeOrder && ['ADMIN', 'COORDINATOR', 'DEV', 'SALER'].includes(userRole));
-            if (shouldSyncInventory) {
-              try {
-                const newOrderItems = await prisma.orderItem.findMany({
-                  where: { orderId }
-                });
-                await syncOrderInventoryState(orderId, {
-                  adminStatus: oldOrder.adminStatus,
-                  warehouseId: oldOrder.warehouseId,
-                  items: oldOrder.items.map(item => ({
-                    productName: item.productName || '',
-                    quantity: item.quantity || 1
-                  }))
-                }, {
-                  adminStatus: updatedOrder.adminStatus,
-                  warehouseId: updatedOrder.warehouseId,
-                  items: newOrderItems.map(item => ({
-                    productName: item.productName || '',
-                    quantity: item.quantity || 1
-                  }))
-                });
-              } catch (invErr: any) {
-                logger.error('Lỗi khấu trừ kho khi hoàn thành đơn qua báo cáo', { orderId, error: invErr.message });
-              }
-            }
 
             await prisma.auditLog.create({
               data: {
@@ -1661,36 +1610,13 @@ export async function updateReport(req: Request, res: Response): Promise<void> {
             }
           }
 
-          const updatedOrder = await prisma.order.update({
+          await prisma.order.update({
             where: { id: orderId },
             data: {
               totalPrice: newTotalPrice,
               totalQuantity: newTotalQuantity,
             }
           });
-
-          try {
-            const newOrderItems = await prisma.orderItem.findMany({
-              where: { orderId }
-            });
-            await syncOrderInventoryState(orderId, {
-              adminStatus: oldOrder.adminStatus,
-              warehouseId: oldOrder.warehouseId,
-              items: oldOrder.items.map(item => ({
-                productName: item.productName || '',
-                quantity: item.quantity || 1
-              }))
-            }, {
-              adminStatus: updatedOrder.adminStatus,
-              warehouseId: updatedOrder.warehouseId,
-              items: newOrderItems.map(item => ({
-                productName: item.productName || '',
-                quantity: item.quantity || 1
-              }))
-            });
-          } catch (invErr: any) {
-            logger.error('Lỗi khấu trừ kho khi cập nhật báo cáo', { orderId, error: invErr.message });
-          }
         }
       } catch (err: any) {
         logger.error('Failed to update order details on report edit', { error: err.message });
@@ -1806,7 +1732,7 @@ export async function deleteReport(req: Request, res: Response): Promise<void> {
       });
 
       if (oldOrder && oldOrder.adminStatus !== 'hủy đơn') {
-        const updatedOrder = await prisma.order.update({
+        await prisma.order.update({
           where: { id: existingReport.orderId },
           data: {
             adminStatus: 'hủy đơn',
@@ -1814,26 +1740,6 @@ export async function deleteReport(req: Request, res: Response): Promise<void> {
             statusName: 'cancelled'
           }
         });
-
-        try {
-          await syncOrderInventoryState(oldOrder.id, {
-            adminStatus: oldOrder.adminStatus,
-            warehouseId: oldOrder.warehouseId,
-            items: oldOrder.items.map(item => ({
-              productName: item.productName || '',
-              quantity: item.quantity || 1
-            }))
-          }, {
-            adminStatus: 'hủy đơn',
-            warehouseId: updatedOrder.warehouseId,
-            items: oldOrder.items.map(item => ({
-              productName: item.productName || '',
-              quantity: item.quantity || 1
-            }))
-          });
-        } catch (invErr: any) {
-          logger.error('Lỗi hoàn kho khi hủy đơn do xóa báo cáo', { orderId: oldOrder.id, error: invErr.message });
-        }
 
         if (oldOrder.pancakeOrderId > 0) {
           try {
@@ -2141,7 +2047,7 @@ export async function approveReport(req: Request, res: Response): Promise<void> 
         }
       }
 
-      const updatedOrder = await prisma.order.update({
+      await prisma.order.update({
         where: { id: orderId },
         data: {
           adminStatus: 'hoàn thành',
@@ -2152,29 +2058,6 @@ export async function approveReport(req: Request, res: Response): Promise<void> 
           moneyToCollect: newMoneyToCollect
         }
       });
-
-      try {
-        const newOrderItems = await prisma.orderItem.findMany({
-          where: { orderId }
-        });
-        await syncOrderInventoryState(orderId, {
-          adminStatus: order.adminStatus,
-          warehouseId: order.warehouseId,
-          items: order.items.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        }, {
-          adminStatus: updatedOrder.adminStatus,
-          warehouseId: updatedOrder.warehouseId,
-          items: newOrderItems.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        });
-      } catch (invErr: any) {
-        logger.error('Lỗi khấu trừ kho khi duyệt hoàn thành đơn', { orderId, error: invErr.message });
-      }
 
       await prisma.auditLog.create({
         data: {
@@ -2323,30 +2206,10 @@ export async function rejectReport(req: Request, res: Response): Promise<void> {
     if (order) {
       const orderId = order.id;
 
-      const updatedOrder = await prisma.order.update({
+      await prisma.order.update({
         where: { id: orderId },
         data: { adminStatus: 'đang thực hiện' }
       });
-
-      try {
-        await syncOrderInventoryState(orderId, {
-          adminStatus: order.adminStatus,
-          warehouseId: order.warehouseId,
-          items: order.items.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        }, {
-          adminStatus: updatedOrder.adminStatus,
-          warehouseId: updatedOrder.warehouseId,
-          items: order.items.map(item => ({
-            productName: item.productName || '',
-            quantity: item.quantity || 1
-          }))
-        });
-      } catch (invErr: any) {
-        logger.error('Lỗi đồng bộ kho khi từ chối đơn', { orderId, error: invErr.message });
-      }
 
       await prisma.auditLog.create({
         data: {
