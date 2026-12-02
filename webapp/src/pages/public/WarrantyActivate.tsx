@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ShieldCheck, ArrowRight, UploadCloud, CheckCircle, CheckCircle2, AlertTriangle, Smartphone, User, MapPin, Loader2, Sparkles, ChevronLeft, ChevronRight, PhoneCall, Wrench, Send, Search, ChevronDown, Sun, Moon, Monitor } from 'lucide-react';
+import { ShieldCheck, ArrowRight, UploadCloud, CheckCircle, CheckCircle2, AlertTriangle, Smartphone, User, MapPin, Loader2, Sparkles, ChevronLeft, ChevronRight, PhoneCall, Wrench, Send, Search, ChevronDown, Sun, Moon, Monitor, Snowflake } from 'lucide-react';
 import { API_URL } from '../../api/client';
 import { isValidPhone, PHONE_ERROR_MSG } from '../../utils/phone';
 import { HOTLINE_SERVICE_REQUEST_TYPES } from '../../utils/workTypes';
 import { ProductVisualSelect, type ProductVisualItem } from '../../components/ProductVisualSelect';
 import { PANCAKE_PROVINCES } from '../../utils/provinces';
+import NoelWarrantyTheme, { IS_NOEL_WARRANTY } from '../../components/NoelWarrantyTheme';
+import logoTheu from '../../assets/noel-logo-theu.webp';
 
 const DEFAULT_SUPPORT_DEVICES: ProductVisualItem[] = [
   {
@@ -448,10 +450,13 @@ export default function WarrantyActivate() {
     }
   };
 
-  const isDark = resolvedTheme === 'dark';
+  const isNoel = IS_NOEL_WARRANTY;
+  const isDark = isNoel ? true : resolvedTheme === 'dark';
 
-  // Theme Switcher Widget Component (Modern Segmented Pill)
-  const renderThemeSwitcher = () => (
+  // Theme Switcher Widget Component (Modern Segmented Pill — ẩn khi đang bật giao diện Giáng sinh)
+  const renderThemeSwitcher = () => {
+    if (isNoel) return null;
+    return (
     <div className={`inline-flex items-center p-0.5 rounded-full border transition-all ${
       isDark 
         ? 'bg-[#0D2444]/90 border-cyan-400/25 shadow-[0_0_12px_rgba(0,210,255,0.15)]' 
@@ -504,7 +509,8 @@ export default function WarrantyActivate() {
         <Moon size={13} className="stroke-[2.5]" />
       </button>
     </div>
-  );
+    );
+  };
 
   // Tech Support Form states (step 10 & 11)
   const matchedSupportProduct = useMemo(() => {
@@ -864,13 +870,17 @@ export default function WarrantyActivate() {
   if (step === 0) {
     return (
       <div className={`min-h-screen flex flex-col font-sans antialiased relative overflow-hidden transition-colors duration-300 ${
-        isDark
-          ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
-          : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
+        isNoel
+          ? 'noel-warranty text-white'
+          : isDark
+            ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
+            : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
       }`}>
         
-        {/* Ambient background glowing orbs */}
-        {isDark ? (
+        {/* Ambient background: Noel knitted theme hoặc glowing orbs */}
+        {isNoel ? (
+          <NoelWarrantyTheme />
+        ) : isDark ? (
           <>
             <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[500px] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
             <div className="absolute top-2/3 right-10 w-72 h-72 bg-blue-600/10 rounded-full blur-2xl pointer-events-none"></div>
@@ -884,56 +894,76 @@ export default function WarrantyActivate() {
 
         {/* Header Bar: Minimalist with Logo and single-line Hotline */}
         <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 backdrop-blur-md border-b relative z-20 transition-colors duration-300 ${
-          isDark 
-            ? 'bg-[#061226]/90 border-white/10' 
-            : 'bg-white/85 border-blue-100/80 shadow-xs'
+          isNoel
+            ? 'noel-warranty-header'
+            : isDark 
+              ? 'bg-[#061226]/90 border-white/10' 
+              : 'bg-white/85 border-blue-100/80 shadow-xs'
         }`}>
           <div className="flex items-center">
-            <img 
-              src="/logo.png?v=3" 
-              alt="Truliva" 
-              className="h-8 sm:h-9 object-contain"
-              style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
-            />
+            {isNoel ? (
+              <img
+                src={logoTheu}
+                alt="Truliva"
+                className="h-9 sm:h-10 w-auto object-contain"
+              />
+            ) : (
+              <img 
+                src="/logo.png?v=3" 
+                alt="Truliva" 
+                className="h-8 sm:h-9 object-contain"
+                style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
+              />
+            )}
           </div>
           <div className="flex items-center">
             <a 
               href="tel:1900638463" 
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all border shadow-xs whitespace-nowrap shrink-0 ${
-                isDark 
-                  ? 'bg-[#0F2F59] hover:bg-[#153E75] text-white border-cyan-400/30 shadow-[0_0_12px_rgba(0,210,255,0.2)]'
-                  : 'bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border-blue-200 shadow-sm'
+                isNoel
+                  ? 'bg-[#5A0D1A] hover:bg-[#731324] text-[#F7DFB0] border-[#F0BA48]/45 shadow-[0_0_12px_rgba(240,186,72,0.18)]'
+                  : isDark 
+                    ? 'bg-[#0F2F59] hover:bg-[#153E75] text-white border-cyan-400/30 shadow-[0_0_12px_rgba(0,210,255,0.2)]'
+                    : 'bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border-blue-200 shadow-sm'
               }`}
             >
-              <PhoneCall size={14} className={`shrink-0 ${isDark ? "text-[#00D2FF]" : "text-[#00A3FF]"}`} />
+              <PhoneCall size={14} className={`shrink-0 ${isNoel ? 'text-[#F0BA48]' : isDark ? "text-[#00D2FF]" : "text-[#00A3FF]"}`} />
               <span className="font-mono tracking-tight whitespace-nowrap">1900 63 84 63</span>
             </a>
           </div>
         </header>
 
         {/* Góc nhỏ chỉnh Dark/Light Mode bên dưới header */}
-        <div className="w-full max-w-md mx-auto px-4 pt-2.5 sm:pt-3 flex justify-end relative z-10">
+        <div className={`w-full max-w-md mx-auto px-4 ${isNoel ? 'pt-5 sm:pt-7' : 'pt-2.5 sm:pt-3'} flex justify-end relative z-10`}>
           {renderThemeSwitcher()}
         </div>
 
         {/* Main Content */}
-        <div className="flex-1 flex flex-col justify-center px-4 pt-2 pb-8 sm:pb-12 max-w-md mx-auto w-full relative z-10">
-          <div className={`backdrop-blur-2xl rounded-3xl p-5 sm:p-7 border space-y-6 transition-all duration-300 ${
-            isDark
-              ? 'bg-white/[0.05] shadow-[0_20px_50px_rgba(0,0,0,0.5)] border-white/10'
-              : 'bg-white/90 shadow-[0_20px_50px_rgba(27,58,107,0.12)] border-white/80'
+        <div className="flex-1 flex flex-col justify-center px-4 pt-2 pb-10 sm:pb-14 max-w-md mx-auto w-full relative z-10">
+          <div className={`rounded-3xl p-5 sm:p-7 space-y-6 transition-all duration-300 ${
+            isNoel
+              ? 'noel-warranty-card'
+              : isDark
+                ? 'backdrop-blur-2xl border bg-white/[0.05] shadow-[0_20px_50px_rgba(0,0,0,0.5)] border-white/10'
+                : 'backdrop-blur-2xl border bg-white/90 shadow-[0_20px_50px_rgba(27,58,107,0.12)] border-white/80'
           }`}>
 
             {/* Greeting + 3D Crystal Water Drop */}
             <div className="flex items-center justify-between pt-1 pb-1">
               <div>
+                {isNoel && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0BA48]/15 border border-[#F0BA48]/40 text-[#F7DFB0] text-[10px] font-bold tracking-wide uppercase mb-1.5">
+                    <Snowflake size={11} className="shrink-0" />
+                    <span>Giáng sinh an lành</span>
+                  </div>
+                )}
                 <h1 className={`text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-2 ${
                   isDark ? 'text-white' : 'text-[#1B3A6B]'
                 }`}>
                   <span>Xin chào!</span>
                 </h1>
                 <p className={`text-xs font-medium mt-1 leading-snug ${
-                  isDark ? 'text-sky-200/80' : 'text-slate-500'
+                  isNoel ? 'text-[#F3E2CF]/90' : isDark ? 'text-sky-200/80' : 'text-slate-500'
                 }`}>
                   Chúng tôi luôn sẵn sàng đồng hành<br className="hidden sm:inline" /> cùng bạn.
                 </p>
@@ -1008,9 +1038,45 @@ export default function WarrantyActivate() {
               </div>
             </div>
 
-            {/* 3 Main Action Cards */}
+            {/* 4 Main Action Cards */}
             <div className="space-y-3.5 pt-1">
-              {/* 1. Kích hoạt bảo hành sản phẩm (Nút Đỏ) */}
+              {/* 1. Zalo Mini App (Nút Xanh Zalo) */}
+              <a
+                href="https://zalo.me/s/2629566551500822962"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full bg-gradient-to-r from-[#0068FF] to-[#0084FF] hover:brightness-110 active:scale-[0.98] rounded-2xl p-4 border border-sky-300/40 shadow-lg shadow-blue-950/40 hover:shadow-blue-500/25 transition-all flex items-center justify-between text-left group cursor-pointer"
+              >
+                <div className="flex items-center space-x-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-white shadow-sm shrink-0 group-hover:scale-105 transition-transform">
+                    <svg className="w-8 h-8" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <path
+                        d="M24 5C12.954 5 4 13.059 4 23c0 5.565 2.818 10.541 7.255 13.844-.315 1.884-1.36 4.78-1.464 5.06-.148.396.143.796.554.682 1.242-.344 4.764-1.434 7.018-2.668A22.07 22.07 0 0 0 24 41c11.046 0 20-8.059 20-18S35.046 5 24 5Z"
+                        fill="#FFFFFF"
+                      />
+                      <text
+                        x="24"
+                        y="27"
+                        textAnchor="middle"
+                        fill="#0068FF"
+                        fontSize="12.5"
+                        fontWeight="900"
+                        fontFamily="Inter, -apple-system, BlinkMacSystemFont, sans-serif"
+                        letterSpacing="-0.5"
+                      >
+                        Zalo
+                      </text>
+                    </svg>
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-[15px] text-white leading-tight">Zalo Mini App</h3>
+                    <p className="text-xs text-white/85 font-medium mt-0.5">Kích hoạt profile của riêng bạn</p>
+                  </div>
+                </div>
+                <ChevronRight size={20} className="text-white/80 group-hover:translate-x-1 group-hover:text-white transition-all" />
+              </a>
+
+              {/* 2. Kích hoạt bảo hành sản phẩm (Nút Đỏ) */}
               <button
                 onClick={() => setStep(1)}
                 className="w-full bg-gradient-to-r from-[#E53935] to-[#D32F2F] hover:brightness-110 active:scale-[0.98] rounded-2xl p-4 border border-red-400/30 shadow-lg shadow-red-950/40 hover:shadow-red-500/20 transition-all flex items-center justify-between text-left group cursor-pointer"
@@ -1027,7 +1093,7 @@ export default function WarrantyActivate() {
                 <ChevronRight size={20} className="text-white/80 group-hover:translate-x-1 group-hover:text-white transition-all" />
               </button>
 
-              {/* 2. Hỗ trợ kỹ thuật (Nút Xanh Lá) */}
+              {/* 3. Hỗ trợ kỹ thuật (Nút Xanh Lá) */}
               <button
                 onClick={() => setStep(10)}
                 className="w-full bg-gradient-to-r from-[#2E7D32] to-[#1B5E20] hover:brightness-110 active:scale-[0.98] rounded-2xl p-4 border border-green-400/30 shadow-lg shadow-green-950/40 hover:shadow-green-500/20 transition-all flex items-center justify-between text-left group cursor-pointer"
@@ -1044,7 +1110,7 @@ export default function WarrantyActivate() {
                 <ChevronRight size={20} className="text-white/80 group-hover:translate-x-1 group-hover:text-white transition-all" />
               </button>
 
-              {/* 3. Zalo CSKH (Nút Xanh Dương) */}
+              {/* 4. Zalo CSKH (Nút Xanh Dương) */}
               <a
                 href="https://zalo.me/3870382725035413507"
                 target="_blank"
@@ -1068,30 +1134,34 @@ export default function WarrantyActivate() {
 
             {/* Brand Heritage & Net Zero Carbon Section */}
             <div className={`mt-6 rounded-2xl border p-4 relative overflow-hidden backdrop-blur-md transition-all duration-300 space-y-3 ${
-              isDark
-                ? 'bg-gradient-to-b from-white/[0.08] to-white/[0.02] border-cyan-400/20 shadow-inner'
-                : 'bg-gradient-to-b from-blue-50/90 to-sky-50/50 border-blue-200/70 shadow-xs'
+              isNoel
+                ? 'bg-[#5A0D1A]/75 border-[#F0BA48]/30 shadow-inner'
+                : isDark
+                  ? 'bg-gradient-to-b from-white/[0.08] to-white/[0.02] border-cyan-400/20 shadow-inner'
+                  : 'bg-gradient-to-b from-blue-50/90 to-sky-50/50 border-blue-200/70 shadow-xs'
             }`}>
               {/* Background ambient glow inside badge */}
-              <div className={`absolute top-0 right-0 w-28 h-28 rounded-full blur-2xl pointer-events-none ${isDark ? 'bg-cyan-500/10' : 'bg-sky-400/20'}`}></div>
+              <div className={`absolute top-0 right-0 w-28 h-28 rounded-full blur-2xl pointer-events-none ${isNoel ? 'bg-[#F0BA48]/10' : isDark ? 'bg-cyan-500/10' : 'bg-sky-400/20'}`}></div>
               <div className={`absolute bottom-0 left-0 w-20 h-20 rounded-full blur-xl pointer-events-none ${isDark ? 'bg-emerald-500/10' : 'bg-emerald-400/15'}`}></div>
 
               {/* Item 1: Unilever Heritage */}
               <div className="flex items-start gap-3">
                 <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 shadow-sm ${
-                  isDark
-                    ? 'bg-blue-500/20 border-blue-400/30 text-[#00D2FF] shadow-[0_0_10px_rgba(0,210,255,0.25)]'
-                    : 'bg-blue-100 border-blue-300/60 text-[#0068FF]'
+                  isNoel
+                    ? 'bg-[#F0BA48]/15 border-[#F0BA48]/40 text-[#F7DFB0]'
+                    : isDark
+                      ? 'bg-blue-500/20 border-blue-400/30 text-[#00D2FF] shadow-[0_0_10px_rgba(0,210,255,0.25)]'
+                      : 'bg-blue-100 border-blue-300/60 text-[#0068FF]'
                 }`}>
                   <Sparkles size={16} />
                 </div>
-                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
-                  <strong className={`font-black tracking-wide ${isDark ? 'text-white' : 'text-[#1B3A6B]'}`}>TRULIVA</strong> – thương hiệu máy lọc nước thuộc sở hữu của <span className={`font-bold ${isDark ? 'text-[#00D2FF]' : 'text-[#0068FF]'}`}>Unilever (2014–2024)</span>
+                <p className={`text-xs leading-relaxed ${isNoel ? 'text-[#F3E2CF]' : isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                  <strong className={`font-black tracking-wide ${isDark ? 'text-white' : 'text-[#1B3A6B]'}`}>TRULIVA</strong> – thương hiệu máy lọc nước thuộc sở hữu của <span className={`font-bold ${isNoel ? 'text-[#F7DFB0]' : isDark ? 'text-[#00D2FF]' : 'text-[#0068FF]'}`}>Unilever (2014–2024)</span>
                 </p>
               </div>
 
               {/* Divider */}
-              <div className={`h-px ${isDark ? 'bg-gradient-to-r from-transparent via-white/15 to-transparent' : 'bg-gradient-to-r from-transparent via-blue-200 to-transparent'}`}></div>
+              <div className={`h-px ${isNoel ? 'bg-gradient-to-r from-transparent via-[#F0BA48]/25 to-transparent' : isDark ? 'bg-gradient-to-r from-transparent via-white/15 to-transparent' : 'bg-gradient-to-r from-transparent via-blue-200 to-transparent'}`}></div>
 
               {/* Item 2: Net Zero Carbon Certification */}
               <div className="flex items-start gap-3">
@@ -1102,7 +1172,7 @@ export default function WarrantyActivate() {
                 }`}>
                   <CheckCircle2 size={16} />
                 </div>
-                <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                <p className={`text-xs leading-relaxed ${isNoel ? 'text-[#F3E2CF]' : isDark ? 'text-slate-200' : 'text-slate-700'}`}>
                   Sản phẩm <strong className={`font-black tracking-wide ${isDark ? 'text-white' : 'text-[#1B3A6B]'}`}>TRULIVA</strong> được sản xuất tại nhà máy đạt chứng nhận <span className={`font-extrabold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>Net Zero Carbon – Không Carbon chuẩn 6 sao</span>, hướng đến công nghệ xanh và bảo vệ môi trường.
                 </p>
               </div>
@@ -1113,7 +1183,9 @@ export default function WarrantyActivate() {
 
         {/* Footer */}
         <footer className={`text-center px-5 py-6 space-y-3 border-t relative z-20 transition-colors duration-300 ${
-          isDark ? 'bg-[#061226] border-white/10 text-slate-400' : 'bg-white/90 border-blue-100 text-slate-500'
+          isNoel
+            ? 'noel-warranty-footer'
+            : isDark ? 'bg-[#061226] border-white/10 text-slate-400' : 'bg-white/90 border-blue-100 text-slate-500'
         }`}>
           <div className="flex items-center justify-center gap-2.5 text-[10px] font-bold tracking-wider flex-wrap">
             <a href="#" className={`transition ${isDark ? 'hover:text-white' : 'hover:text-[#1B3A6B]'}`}>SITEMAP</a>
@@ -1153,40 +1225,49 @@ export default function WarrantyActivate() {
   // ==================== STEP 10: PUBLIC TECH SUPPORT FORM ====================
   if (step === 10) {
     return (
-      <div className={`min-h-screen flex flex-col font-sans antialiased transition-colors duration-300 ${
-        isDark
-          ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
-          : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
+      <div className={`min-h-screen flex flex-col font-sans antialiased relative overflow-hidden transition-colors duration-300 ${
+        isNoel
+          ? 'noel-warranty text-white'
+          : isDark
+            ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
+            : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
       }`}>
-        <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md transition-colors duration-300 ${
-          isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
+        {isNoel && <NoelWarrantyTheme />}
+        <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md relative z-20 transition-colors duration-300 ${
+          isNoel ? 'noel-warranty-header' : isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
         }`}>
           <button onClick={() => setStep(0)} className={`flex items-center gap-1.5 text-sm font-semibold transition cursor-pointer ${
-            isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
+            isNoel ? 'text-[#F7DFB0] hover:text-white' : isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
           }`}>
             <ChevronLeft size={20} />
             <span>Trang chủ</span>
           </button>
-          <img 
-            src="/logo.png?v=3" 
-            alt="Truliva" 
-            className="h-8 sm:h-9 object-contain"
-            style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
-          />
+          {isNoel ? (
+            <img src={logoTheu} alt="Truliva" className="h-9 sm:h-10 w-auto object-contain" />
+          ) : (
+            <img 
+              src="/logo.png?v=3" 
+              alt="Truliva" 
+              className="h-8 sm:h-9 object-contain"
+              style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
+            />
+          )}
         </header>
 
         {/* Góc nhỏ chỉnh Dark/Light Mode bên dưới header */}
-        <div className="w-full max-w-lg mx-auto px-4 pt-2.5 sm:pt-3 flex justify-end relative z-10">
+        <div className={`w-full max-w-lg mx-auto px-4 ${isNoel ? 'pt-5 sm:pt-7' : 'pt-2.5 sm:pt-3'} flex justify-end relative z-10`}>
           {renderThemeSwitcher()}
         </div>
 
-        <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-8">
+        <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-10 relative z-10">
           <div className={`w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden transition-all duration-300 ${
-            isDark
-              ? 'bg-[#0B1E38]/95 backdrop-blur-xl border border-cyan-500/20 text-white'
-              : 'bg-white border border-blue-100 text-slate-800'
+            isNoel
+              ? 'noel-warranty-card text-white'
+              : isDark
+                ? 'bg-[#0B1E38]/95 backdrop-blur-xl border border-cyan-500/20 text-white'
+                : 'bg-white border border-blue-100 text-slate-800'
           }`}>
-            <div className="bg-gradient-to-r from-[#1B3A6B] to-[#2563EB] p-6 text-white text-center">
+            <div className={`${isNoel ? 'bg-gradient-to-r from-[#1C6B44] to-[#145233] border-b border-[#F0BA48]/30' : 'bg-gradient-to-r from-[#1B3A6B] to-[#2563EB]'} p-6 text-white text-center`}>
               <div className="inline-flex p-3 bg-white/10 rounded-xl mb-2">
                 <Wrench size={28} className="text-white" />
               </div>
@@ -1384,38 +1465,47 @@ export default function WarrantyActivate() {
   // ==================== STEP 11: TECH SUPPORT SUCCESS ====================
   if (step === 11) {
     return (
-      <div className={`min-h-screen flex flex-col font-sans antialiased transition-colors duration-300 ${
-        isDark
-          ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
-          : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
+      <div className={`min-h-screen flex flex-col font-sans antialiased relative overflow-hidden transition-colors duration-300 ${
+        isNoel
+          ? 'noel-warranty text-white'
+          : isDark
+            ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
+            : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
       }`}>
-        <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md transition-colors duration-300 ${
-          isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
+        {isNoel && <NoelWarrantyTheme />}
+        <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md relative z-20 transition-colors duration-300 ${
+          isNoel ? 'noel-warranty-header' : isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
         }`}>
           <button onClick={() => setStep(0)} className={`flex items-center gap-1.5 text-sm font-semibold transition cursor-pointer ${
-            isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
+            isNoel ? 'text-[#F7DFB0] hover:text-white' : isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
           }`}>
             <ChevronLeft size={20} />
             <span>Trang chủ</span>
           </button>
-          <img 
-            src="/logo.png?v=3" 
-            alt="Truliva" 
-            className="h-8 sm:h-9 object-contain"
-            style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
-          />
+          {isNoel ? (
+            <img src={logoTheu} alt="Truliva" className="h-9 sm:h-10 w-auto object-contain" />
+          ) : (
+            <img 
+              src="/logo.png?v=3" 
+              alt="Truliva" 
+              className="h-8 sm:h-9 object-contain"
+              style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
+            />
+          )}
         </header>
 
         {/* Góc nhỏ chỉnh Dark/Light Mode bên dưới header */}
-        <div className="w-full max-w-md mx-auto px-4 pt-2.5 sm:pt-3 flex justify-end relative z-10">
+        <div className={`w-full max-w-md mx-auto px-4 ${isNoel ? 'pt-5 sm:pt-7' : 'pt-2.5 sm:pt-3'} flex justify-end relative z-10`}>
           {renderThemeSwitcher()}
         </div>
 
-        <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-8">
-          <div className={`rounded-2xl shadow-2xl p-8 max-w-md w-full text-center space-y-5 animate-fade-in border transition-all duration-300 ${
-            isDark
-              ? 'bg-[#0B1E38]/95 backdrop-blur-xl border-cyan-500/20 text-white'
-              : 'bg-white border-blue-100 text-slate-800'
+        <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-10 relative z-10">
+          <div className={`rounded-2xl shadow-2xl p-8 max-w-md w-full text-center space-y-5 animate-fade-in transition-all duration-300 ${
+            isNoel
+              ? 'noel-warranty-card text-white'
+              : isDark
+                ? 'border bg-[#0B1E38]/95 backdrop-blur-xl border-cyan-500/20 text-white'
+                : 'border bg-white border-blue-100 text-slate-800'
           }`}>
             <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ${
               isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-600'
@@ -1456,15 +1546,18 @@ export default function WarrantyActivate() {
 
   // ==================== STEP 1-3: FORM FLOW ====================
   return (
-    <div className={`min-h-screen flex flex-col font-sans antialiased transition-colors duration-300 ${
-      isDark
-        ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
-        : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
+    <div className={`min-h-screen flex flex-col font-sans antialiased relative overflow-hidden transition-colors duration-300 ${
+      isNoel
+        ? 'noel-warranty text-white'
+        : isDark
+          ? 'bg-gradient-to-b from-[#061226] via-[#0B2545] to-[#061226] text-white'
+          : 'bg-gradient-to-b from-[#EBF3FC] via-[#F4F8FD] to-[#E5EFFB] text-slate-800'
     }`}>
+      {isNoel && <NoelWarrantyTheme />}
       
       {/* Header Bar đồng bộ chuẩn UI */}
-      <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md transition-colors duration-300 ${
-        isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
+      <header className={`flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b backdrop-blur-md relative z-20 transition-colors duration-300 ${
+        isNoel ? 'noel-warranty-header' : isDark ? 'border-white/10 bg-[#061226]/90' : 'border-blue-100 bg-white/85 shadow-xs'
       }`}>
         <button
           onClick={() => {
@@ -1472,31 +1565,37 @@ export default function WarrantyActivate() {
             else setStep(0);
           }}
           className={`flex items-center gap-1.5 text-sm font-semibold transition cursor-pointer ${
-            isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
+            isNoel ? 'text-[#F7DFB0] hover:text-white' : isDark ? 'text-white/80 hover:text-white' : 'text-slate-600 hover:text-[#1B3A6B]'
           }`}
         >
           <ChevronLeft size={20} />
           <span>{step === 2 ? 'Quay lại' : 'Trang chủ'}</span>
         </button>
-        <img 
-          src="/logo.png?v=3" 
-          alt="Truliva" 
-          className="h-8 sm:h-9 object-contain"
-          style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
-        />
+        {isNoel ? (
+          <img src={logoTheu} alt="Truliva" className="h-9 sm:h-10 w-auto object-contain" />
+        ) : (
+          <img 
+            src="/logo.png?v=3" 
+            alt="Truliva" 
+            className="h-8 sm:h-9 object-contain"
+            style={{ filter: isDark ? 'drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff) drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff)' : 'none' }}
+          />
+        )}
       </header>
 
       {/* Góc nhỏ chỉnh Dark/Light Mode bên dưới header */}
-      <div className="w-full max-w-lg mx-auto px-4 pt-2.5 sm:pt-3 flex justify-end relative z-10">
+      <div className={`w-full max-w-lg mx-auto px-4 ${isNoel ? 'pt-5 sm:pt-7' : 'pt-2.5 sm:pt-3'} flex justify-end relative z-10`}>
         {renderThemeSwitcher()}
       </div>
 
       {/* Main Container */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-8">
-        <div className={`w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden p-6 relative z-10 border transition-all duration-300 ${
-          isDark
-            ? 'bg-[#0B1E38]/95 backdrop-blur-xl border-cyan-500/20 text-white'
-            : 'bg-white border-blue-100 text-slate-800'
+      <div className="flex-1 flex flex-col items-center justify-center p-4 pt-2 pb-10 relative z-10">
+        <div className={`w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden p-6 relative z-10 transition-all duration-300 ${
+          isNoel
+            ? 'noel-warranty-card text-white'
+            : isDark
+              ? 'border bg-[#0B1E38]/95 backdrop-blur-xl border-cyan-500/20 text-white'
+              : 'border bg-white border-blue-100 text-slate-800'
         }`}>
           
           {/* Banner Image */}
