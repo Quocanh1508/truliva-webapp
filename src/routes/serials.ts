@@ -63,15 +63,11 @@ const excelUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
   fileFilter: (_req, file, cb) => {
-    if (
-      file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-      file.mimetype === 'application/vnd.ms-excel' ||
-      file.originalname.endsWith('.xlsx') ||
-      file.originalname.endsWith('.xls')
-    ) {
+    // Chỉ .xlsx: ExcelJS không đọc được .xls (định dạng cũ), file .xls phải mở bằng Excel rồi lưu lại thành .xlsx
+    if (file.originalname.toLowerCase().endsWith('.xlsx')) {
       cb(null, true);
     } else {
-      cb(new Error('Chỉ chấp nhận file Excel (.xlsx, .xls)'));
+      cb(new Error('Chỉ chấp nhận file Excel .xlsx (file .xls hãy mở bằng Excel rồi lưu lại dạng .xlsx)'));
     }
   },
 });
