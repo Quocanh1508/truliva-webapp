@@ -165,6 +165,7 @@ router.get('/export', async (req: Request, res: Response): Promise<void> => {
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         email: true,
         _count: { select: { serviceReports: true } },
         createdAt: true
@@ -192,8 +193,9 @@ router.get('/export', async (req: Request, res: Response): Promise<void> => {
       { header: 'Số CCCD', key: 'cccdNumber', width: 18 },
       { header: 'Ngày cấp CCCD', key: 'cccdDate', width: 15 },
       { header: 'Nơi cấp CCCD', key: 'cccdPlace', width: 30 },
-      { header: 'Số tài khoản', key: 'bankAccount', width: 20 },
       { header: 'Ngân hàng', key: 'bankName', width: 25 },
+      { header: 'Số tài khoản', key: 'bankAccount', width: 20 },
+      { header: 'Tên chủ tài khoản', key: 'bankAccountName', width: 25 },
     ];
 
     const headerRow = worksheet.getRow(1);
@@ -224,8 +226,9 @@ router.get('/export', async (req: Request, res: Response): Promise<void> => {
         cccdNumber: u.cccdNumber || '',
         cccdDate: u.cccdDate || '',
         cccdPlace: u.cccdPlace || '',
-        bankAccount: u.bankAccount || '',
         bankName: u.bankName || '',
+        bankAccount: u.bankAccount || '',
+        bankAccountName: u.bankAccountName || '',
       });
 
       row.getCell('status').alignment = { horizontal: 'center' };
@@ -285,6 +288,7 @@ router.get('/', async (_req: Request, res: Response): Promise<void> => {
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         email: true,
         warehouseId: true,
         warehouseName: true,
@@ -310,7 +314,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const { 
       username, password, fullName, role, phoneNumber, techStationId,
-      address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, email,
+      address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, bankAccountName, email,
       warehouseId, warehouseName, group, pancakeAccountName
     } = req.body;
 
@@ -361,6 +365,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
         cccdPlace: cccdPlace || null,
         bankAccount: bankAccount || null,
         bankName: bankName || null,
+        bankAccountName: bankAccountName || null,
         email: email || null,
         warehouseId: warehouseId || null,
         warehouseName: warehouseName || null,
@@ -382,6 +387,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         email: true,
         warehouseId: true,
         warehouseName: true,
@@ -407,7 +413,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
     const id = req.params.id as string;
     const { 
       username, fullName, phoneNumber, password, isActive, role, techStationId,
-      address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, email,
+      address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, bankAccountName, email,
       warehouseId, warehouseName, group, pancakeAccountName,
       applyScope // 'OVERWRITE' | 'FUTURE_ONLY'
     } = req.body;
@@ -432,6 +438,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         email: true
       }
     });
@@ -510,6 +517,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
           cccdPlace: cccdPlace !== undefined ? (cccdPlace || null) : targetUser.cccdPlace,
           bankAccount: bankAccount !== undefined ? (bankAccount || null) : targetUser.bankAccount,
           bankName: bankName !== undefined ? (bankName || null) : targetUser.bankName,
+          bankAccountName: bankAccountName !== undefined ? (bankAccountName || null) : targetUser.bankAccountName,
           email: email !== undefined ? (email || null) : targetUser.email,
           warehouseId: warehouseId !== undefined ? (warehouseId || null) : targetUser.warehouseId,
           warehouseName: warehouseName !== undefined ? (warehouseName || null) : targetUser.warehouseName,
@@ -584,6 +592,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
     if (cccdPlace !== undefined) updateData.cccdPlace = cccdPlace || null;
     if (bankAccount !== undefined) updateData.bankAccount = bankAccount || null;
     if (bankName !== undefined) updateData.bankName = bankName || null;
+    if (bankAccountName !== undefined) updateData.bankAccountName = bankAccountName || null;
     if (email !== undefined) updateData.email = email || null;
     if (warehouseId !== undefined) updateData.warehouseId = warehouseId || null;
     if (warehouseName !== undefined) updateData.warehouseName = warehouseName || null;
@@ -637,6 +646,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         email: true,
         warehouseId: true,
         warehouseName: true,
