@@ -273,6 +273,7 @@ model User {
   cccdPlace       String?      @map("cccd_place")
   bankAccount     String?      @map("bank_account")
   bankName        String?      @map("bank_name")
+  bankAccountName String?      @map("bank_account_name")
   email           String?
   pushToken       String?      @map("push_token")
   webPushSubscription Json?   @map("web_push_subscription")
