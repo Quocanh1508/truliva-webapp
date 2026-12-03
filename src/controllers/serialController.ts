@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
 import ExcelJS from 'exceljs';
-import XLSX from 'xlsx';
+import { readFirstSheetRows } from '../utils/excelRows';
 import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
@@ -546,21 +546,18 @@ export async function importSerials(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    let workbook: XLSX.WorkBook;
+    let rawRows: any[][] | null;
     try {
-      workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: true });
+      rawRows = await readFirstSheetRows(req.file.buffer);
     } catch (readErr: any) {
-      res.status(400).json({ error: `Không thể đọc file Excel: ${readErr.message}` });
+      res.status(400).json({ error: `Không thể đọc file Excel (chỉ hỗ trợ .xlsx): ${readErr.message}` });
       return;
     }
 
-    const sheetName = workbook.SheetNames[0];
-    if (!sheetName) {
+    if (!rawRows) {
       res.status(400).json({ error: 'File Excel không có sheet dữ liệu nào' });
       return;
     }
-    const worksheet = workbook.Sheets[sheetName];
-    const rawRows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
 
     if (rawRows.length <= 1) {
       res.status(400).json({ error: 'File Excel không có dữ liệu để import' });
