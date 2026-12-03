@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { User, Save, AlertCircle, CheckCircle, MapPin, FileText, CreditCard, Shield, Key } from 'lucide-react';
 import { fetchApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { BankSelect } from '../components/BankSelect';
 
 export default function ProfilePage() {
   const { login } = useAuth();
@@ -21,6 +22,7 @@ export default function ProfilePage() {
   const [cccdPlace, setCccdPlace] = useState('');
   const [bankAccount, setBankAccount] = useState('');
   const [bankName, setBankName] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
   const [techStationName, setTechStationName] = useState('');
   
   const [error, setError] = useState('');
@@ -90,6 +92,7 @@ export default function ProfilePage() {
           setCccdPlace(data.user.cccdPlace || '');
           setBankAccount(data.user.bankAccount || '');
           setBankName(data.user.bankName || '');
+          setBankAccountName(data.user.bankAccountName || '');
           
           if (data.user.techStation) {
             const msName = data.user.techStation.mainStation?.name || '';
@@ -132,7 +135,8 @@ export default function ProfilePage() {
           cccdDate,
           cccdPlace,
           bankAccount,
-          bankName
+          bankName,
+          bankAccountName
         }),
       });
 
@@ -338,7 +342,15 @@ export default function ProfilePage() {
               <span>Thông tin tài khoản ngân hàng</span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+              <div className="form-group mb-0">
+                <label className="form-label text-xs">Ngân hàng thanh toán</label>
+                <BankSelect
+                  value={bankName}
+                  onChange={setBankName}
+                  placeholder="-- Chọn ngân hàng --"
+                />
+              </div>
               <div className="form-group mb-0">
                 <label className="form-label text-xs">Số tài khoản thanh toán</label>
                 <input
@@ -350,13 +362,13 @@ export default function ProfilePage() {
                 />
               </div>
               <div className="form-group mb-0">
-                <label className="form-label text-xs">Ngân hàng thanh toán</label>
+                <label className="form-label text-xs">Tên chủ tài khoản</label>
                 <input
                   type="text"
                   className="form-input"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                  placeholder="Ví dụ: Vietcombank, Techcombank..."
+                  value={bankAccountName}
+                  onChange={(e) => setBankAccountName(e.target.value)}
+                  placeholder="Ví dụ: NGUYEN VAN A"
                 />
               </div>
             </div>
