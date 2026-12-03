@@ -10,6 +10,7 @@ import { useConfirm } from '../../context/ConfirmContext';
 import { matchesSearchTerm } from '../../utils/text';
 import { useAuth, type UserRole } from '../../context/AuthContext';
 import PermissionMatrix from '../../components/PermissionMatrix';
+import { BankSelect } from '../../components/BankSelect';
 
 // Helper to get avatar initials
 function getInitials(name: string): string {
@@ -131,6 +132,7 @@ export default function UserManage() {
   const [cccdPlace, setCccdPlace] = useState('');
   const [bankAccount, setBankAccount] = useState('');
   const [bankName, setBankName] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
   const [email, setEmail] = useState('');
   const [originalUser, setOriginalUser] = useState<any>(null);
   const [scopeModalOpen, setScopeModalOpen] = useState(false);
@@ -153,6 +155,7 @@ export default function UserManage() {
     setCccdPlace('');
     setBankAccount('');
     setBankName('');
+    setBankAccountName('');
     setEmail('');
     setWarehouseId('');
     setWarehouseName('');
@@ -182,6 +185,7 @@ export default function UserManage() {
     setCccdPlace(user.cccdPlace || '');
     setBankAccount(user.bankAccount || '');
     setBankName(user.bankName || '');
+    setBankAccountName(user.bankAccountName || '');
     setEmail(user.email || '');
     setWarehouseId(user.warehouseId || '');
     setWarehouseName(user.warehouseName || '');
@@ -306,7 +310,7 @@ export default function UserManage() {
             fullName: fullName.trim(),
             phoneNumber: phone ? phone.trim() : null,
             role, techStationId,
-            address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, email,
+            address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, bankAccountName, email,
             warehouseId, warehouseName, group, pancakeAccountName
           })
         });
@@ -319,7 +323,7 @@ export default function UserManage() {
             phoneNumber: phone ? phone.trim() : null,
             role, techStationId, isActive,
             password: password.trim() || undefined,
-            address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, email,
+            address, cccdNumber, cccdDate, cccdPlace, bankAccount, bankName, bankAccountName, email,
             warehouseId, warehouseName, group, pancakeAccountName,
             applyScope: scope
           })
@@ -803,6 +807,14 @@ export default function UserManage() {
                     />
                   </div>
                   <div className="form-group mb-0">
+                    <label className="form-label text-xs font-semibold text-gray-700">Ngân hàng thanh toán</label>
+                    <BankSelect
+                      value={bankName}
+                      onChange={setBankName}
+                      placeholder="-- Chọn ngân hàng --"
+                    />
+                  </div>
+                  <div className="form-group mb-0">
                     <label className="form-label text-xs font-semibold text-gray-700">Số tài khoản thanh toán</label>
                     <input
                       type="text"
@@ -812,14 +824,14 @@ export default function UserManage() {
                       placeholder="Số tài khoản thanh toán"
                     />
                   </div>
-                  <div className="form-group mb-0">
-                    <label className="form-label text-xs font-semibold text-gray-700">Ngân hàng thanh toán</label>
+                  <div className="form-group mb-0" style={{ gridColumn: '1 / -1' }}>
+                    <label className="form-label text-xs font-semibold text-gray-700">Tên chủ tài khoản</label>
                     <input
                       type="text"
                       className="form-input"
-                      value={bankName}
-                      onChange={e => setBankName(e.target.value)}
-                      placeholder="Tên ngân hàng (ví dụ: Vietcombank)"
+                      value={bankAccountName}
+                      onChange={e => setBankAccountName(e.target.value)}
+                      placeholder="Ví dụ: NGUYEN VAN A"
                     />
                   </div>
                 </div>
