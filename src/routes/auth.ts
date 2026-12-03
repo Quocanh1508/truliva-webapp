@@ -158,6 +158,7 @@ router.get('/me', verifyTrustedOrigin, requireAuth, async (req: Request, res: Re
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         techStationId: true,
         tokenVersion: true,
         techStation: {
@@ -215,7 +216,8 @@ router.put('/profile', requireAuth, async (req: Request, res: Response): Promise
       cccdDate,
       cccdPlace,
       bankAccount,
-      bankName
+      bankName,
+      bankAccountName
     } = req.body;
 
     if (!fullName || !fullName.trim()) {
@@ -235,6 +237,7 @@ router.put('/profile', requireAuth, async (req: Request, res: Response): Promise
         cccdPlace: cccdPlace !== undefined ? (cccdPlace.trim() || null) : undefined,
         bankAccount: bankAccount !== undefined ? (bankAccount.trim() || null) : undefined,
         bankName: bankName !== undefined ? (bankName.trim() || null) : undefined,
+        bankAccountName: bankAccountName !== undefined ? (bankAccountName.trim() || null) : undefined,
       },
       select: {
         id: true,
@@ -249,6 +252,7 @@ router.put('/profile', requireAuth, async (req: Request, res: Response): Promise
         cccdPlace: true,
         bankAccount: true,
         bankName: true,
+        bankAccountName: true,
         techStationId: true,
         techStation: {
           select: {
