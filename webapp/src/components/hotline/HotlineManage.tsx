@@ -8,12 +8,17 @@ import {
   Search, Plus, UserPlus, ArrowRightCircle, ShoppingCart, Phone, MapPin, User,
   Clock, Loader2, ChevronLeft, ChevronRight, X, Wrench, Package,
   PhoneCall, Copy, CheckCircle2, Filter, Layers, Settings, Building2, Users,
-  Calendar, XCircle, Download, Check, ChevronDown, UserCheck, Tag, FileText, Play
+  Calendar, XCircle, Download, Check, ChevronDown, UserCheck, UserPen, ShieldCheck, Tag, FileText, Play
 } from 'lucide-react';
 import HotlineTicketModal from './HotlineTicketModal';
 import LegacyHistoryModal from './LegacyHistoryModal';
 import DateRangePicker from '../DateRangePicker';
 import MediaLightbox, { isVideoUrl } from '../MediaLightbox';
+import { EcomPlatformAvatar, detectEcomPlatform } from '../EcomPlatformAvatar';
+import MaskedCustomerOverrideModal, {
+  canOverrideMaskedEcomOrder,
+  isOrderCustomerOverridden,
+} from '../MaskedCustomerOverrideModal';
 import { formatOrderId } from '../../utils/text';
 import { normalizeProvince } from '../../utils/provinces';
 
@@ -273,6 +278,7 @@ export default function HotlineManage() {
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showLegacyHistoryModal, setShowLegacyHistoryModal] = useState(false);
+  const [overrideCustomerOrder, setOverrideCustomerOrder] = useState<any | null>(null);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<HotlineTicket | null>(null);
@@ -805,7 +811,7 @@ export default function HotlineManage() {
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-[#1B3A6B]">Tra cứu toàn bộ lịch sử tương tác Khách hàng</h3>
-                  <p className="text-xs text-gray-500">Tìm kiếm nhanh theo Tên khách hàng, Số điện thoại (chính/phụ) hoặc Số Serial máy / ID Sản phẩm.</p>
+                  <p className="text-xs text-gray-500">Tìm kiếm nhanh theo Tên khách hàng, Số điện thoại (chính/phụ), Mã đơn hàng (eCom/hệ thống) hoặc Số Serial máy / ID Sản phẩm.</p>
                 </div>
               </div>
               {hasPermission('HOTLINE_SEARCH_CUSTOMER') && hasPermission('HOTLINE_LEGACY_HISTORY_CREATE') && (
@@ -827,7 +833,7 @@ export default function HotlineManage() {
                   : <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={18} />}
                 <input
                   type="text"
-                  placeholder="Nhập Tên khách hàng, Số điện thoại hoặc Số Serial / Model / ID Sản phẩm..."
+                  placeholder="Nhập Tên khách hàng, Số điện thoại, Mã đơn hàng (eCom/hệ thống) hoặc Số Serial / Model / ID Sản phẩm..."
                   value={historyQuery}
                   onChange={(e) => setHistoryQuery(e.target.value)}
                   onPaste={handleHistoryPaste}
@@ -1091,29 +1097,57 @@ export default function HotlineManage() {
                                 fromReport: true
                               }));
 
+                          const ecomPlatform = detectEcomPlatform(o.orderSource);
+
                           return (
                             <tr key={o.id} className="hover:bg-amber-50/30 transition-colors">
                               {/* 1. Mã đơn */}
                               <td className="px-3 py-2.5 font-medium align-top whitespace-nowrap">
-                                <div className="flex flex-col items-start gap-0.5">
-                                  <div
-                                    onClick={(e) => handleCopyPhone(formatOrderId(o.pancakeOrderId), e)}
-                                    className="font-bold text-blue-700 hover:text-blue-900 cursor-pointer hover:underline font-mono"
-                                    title="Click để sao chép mã đơn"
-                                  >
-                                    {formatOrderId(o.pancakeOrderId)}
+                                <div className="flex items-start gap-2">
+                                  {ecomPlatform && (
+                                    <EcomPlatformAvatar
+                                      platform={ecomPlatform.key}
+                                      size={26}
+                                      title={`Đơn sàn ${o.orderSource}`}
+                                      className="mt-0.5"
+                                    />
+                                  )}
+                                  <div className="flex flex-col items-start gap-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <div
+                                        onClick={(e) => handleCopyPhone(formatOrderId(o.pancakeOrderId), e)}
+                                        className="font-bold text-blue-700 hover:text-blue-900 cursor-pointer hover:underline font-mono"
+                                        title="Click để sao chép mã đơn"
+                                      >
+                                        {formatOrderId(o.pancakeOrderId)}
+                                      </div>
+                                      {ecomPlatform && (
+                                        <span className={`text-[9px] font-bold border rounded px-1.5 py-0.2 ${ecomPlatform.badgeClass}`}>
+                                          {o.orderSource}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {o.ecomOrderCode && (
+                                      <div
+                                        onClick={(e) => handleCopyPhone(o.ecomOrderCode, e)}
+                                        className={`text-[10px] font-semibold border rounded px-1.5 py-0.5 cursor-pointer font-mono transition-colors ${ecomPlatform ? ecomPlatform.codeClass : 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100'}`}
+                                        title="Click để sao chép mã đơn eCom"
+                                      >
+                                        {o.ecomOrderCode}
+                                      </div>
+                                    )}
+                                    {o.promoCode && (
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.2" title={`Khuyến mãi: ${o.promoCode}`}>
+                                        <Tag size={9} className="text-amber-500" />
+                                        <span>{o.promoCode}</span>
+                                      </span>
+                                    )}
+                                    {o.orderSource && !ecomPlatform && (
+                                      <span className="text-[9px] text-gray-500 font-medium bg-gray-100 rounded px-1.5 py-0.2">
+                                        {o.orderSource}
+                                      </span>
+                                    )}
                                   </div>
-                                  {o.promoCode && (
-                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.2" title={`Khuyến mãi: ${o.promoCode}`}>
-                                      <Tag size={9} className="text-amber-500" />
-                                      <span>{o.promoCode}</span>
-                                    </span>
-                                  )}
-                                  {o.orderSource && (
-                                    <span className="text-[9px] text-gray-500 font-medium bg-gray-100 rounded px-1.5 py-0.2">
-                                      {o.orderSource}
-                                    </span>
-                                  )}
                                 </div>
                               </td>
 
@@ -1281,6 +1315,28 @@ export default function HotlineManage() {
                                       <span>Báo cáo</span>
                                     </button>
                                   )}
+                                  {hasPermission('ORDER_OVERRIDE_MASKED_CUSTOMER') &&
+                                    canOverrideMaskedEcomOrder(o, 'customer_history') && (() => {
+                                      const overridden = isOrderCustomerOverridden(o);
+                                      return (
+                                        <button
+                                          onClick={() => setOverrideCustomerOrder(o)}
+                                          className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all w-full cursor-pointer ${
+                                            overridden
+                                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200/90'
+                                              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border-amber-200/90 shadow-2xs'
+                                          }`}
+                                          title={
+                                            overridden
+                                              ? 'Đã ghi đè thông tin khách eCom (bấm để chỉnh sửa lại)'
+                                              : 'Ghi đè thông tin khách hàng bị sàn TMĐT che'
+                                          }
+                                        >
+                                          {overridden ? <ShieldCheck size={13} /> : <UserPen size={13} />}
+                                          <span>{overridden ? 'Đã ghi đè' : 'Ghi đè TT KH'}</span>
+                                        </button>
+                                      );
+                                    })()}
                                 </div>
                               </td>
                             </tr>
@@ -3058,6 +3114,28 @@ export default function HotlineManage() {
               setHistoryQuery(record.customerPhone);
               runHistorySearch(record.customerPhone);
             } else if (historyQuery.trim()) {
+              runHistorySearch(historyQuery);
+            }
+          }}
+        />
+      )}
+
+      {overrideCustomerOrder && (
+        <MaskedCustomerOverrideModal
+          order={overrideCustomerOrder}
+          context="customer_history"
+          onClose={() => setOverrideCustomerOrder(null)}
+          onSuccess={(updatedOrder) => {
+            setHistoryResults((prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                serviceOrders: (prev.serviceOrders || []).map((item: any) =>
+                  item.id === updatedOrder.id ? { ...item, ...updatedOrder } : item
+                ),
+              };
+            });
+            if (historyQuery.trim().length >= 2) {
               runHistorySearch(historyQuery);
             }
           }}

@@ -7,7 +7,7 @@ export const MAX_IMAGES_PER_TURN = 3;
 export const IMAGE_FETCH_TIMEOUT_MS = 8000;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-const DEFAULT_TRUSTED_IMAGE_SUFFIXES = ['fbcdn.net', 'fbsbx.com'];
+const DEFAULT_TRUSTED_IMAGE_SUFFIXES = ['fbcdn.net', 'fbsbx.com', 'content.pancake.vn'];
 
 const PROMPT_INJECTION_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   {

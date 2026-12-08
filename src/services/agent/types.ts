@@ -1,4 +1,4 @@
-export type AgentChannel = 'FACEBOOK' | 'PLAYGROUND' | 'ZALO' | 'WEB';
+export type AgentChannel = 'FACEBOOK' | 'PLAYGROUND' | 'ZALO' | 'WEB' | 'TIKTOK';
 
 export type AgentIntent =
   | 'INJECTION_BLOCKED'

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getOrders, updateOrder, getKtvUsers, getStations, getOrderAuditLog, syncOrders, syncSingleOrder, getFiltersData, fetchApi, createOrder, searchCustomers, bulkAssignOrders, bulkCancelOrders, suggestSmartKtv } from '../../api/client';
-import { Search, ChevronLeft, ChevronRight, History, XCircle, Filter, RefreshCw, FileText, CheckCircle2, ClipboardCheck, Copy, UserPlus, Download, Wrench, Settings, FolderOpen, Building2, MapPin, Users, Calendar, Plus, AlertTriangle, ExternalLink, RotateCcw, Edit3, Tag, Trash2, User, Maximize2, Minimize2, Loader2, ShoppingBag, Phone } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, History, XCircle, Filter, RefreshCw, FileText, CheckCircle2, ClipboardCheck, Copy, UserPlus, UserPen, ShieldCheck, Download, Wrench, Settings, FolderOpen, Building2, MapPin, Users, Calendar, Plus, AlertTriangle, ExternalLink, RotateCcw, Edit3, Tag, Trash2, User, Maximize2, Minimize2, Loader2, ShoppingBag, Phone } from 'lucide-react';
 import { WARRANTY_SERVICE_GROUPS, REPAIR_SERVICE_GROUPS, WORK_TYPE_SERVICES } from '../../utils/workTypes';
 import { useConfirm } from '../../context/ConfirmContext';
 import DateRangePicker from '../../components/DateRangePicker';
@@ -18,6 +18,11 @@ import { SalesKtvSelect } from '../../components/SalesKtvSelect';
 import { DispatchStationSelect } from '../../components/DispatchStationSelect';
 import { OrderClassificationSection } from '../../components/OrderClassificationSection';
 import OrderAuditTimeline from '../../components/OrderAuditTimeline';
+import { EcomPlatformAvatar, detectEcomPlatform } from '../../components/EcomPlatformAvatar';
+import MaskedCustomerOverrideModal, {
+  canOverrideMaskedEcomOrder,
+  isOrderCustomerOverridden,
+} from '../../components/MaskedCustomerOverrideModal';
 
 
 const ALL_SERVICE_TYPES = Array.from(new Set(Object.values(WORK_TYPE_SERVICES).flat()));
@@ -205,6 +210,8 @@ export default function OrderList() {
 
   const { user: currentUser } = useAuth();
   const { hasPermission } = usePermission();
+  const canOverrideMaskedCustomer = hasPermission('ORDER_OVERRIDE_MASKED_CUSTOMER');
+  const [overrideCustomerOrder, setOverrideCustomerOrder] = useState<any | null>(null);
   const isViewOnlyStaff = currentUser?.role === 'STAFF' && currentUser?.group === 'Service';
   const canExportExcel = hasPermission('ORDER_EXPORT_EXCEL');
   const canUseAutoRefresh = hasPermission('ORDER_AUTO_REFRESH');
@@ -3775,6 +3782,26 @@ export default function OrderList() {
                             <Edit3 size={16} />
                           </button>
                         )}
+                        {canOverrideMaskedCustomer && canOverrideMaskedEcomOrder(order, 'order_list') && (() => {
+                          const overridden = isOrderCustomerOverridden(order);
+                          return (
+                            <button
+                              onClick={() => setOverrideCustomerOrder(order)}
+                              className={`${actionBtn} relative ${
+                                overridden
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                  : 'bg-amber-50 border-amber-200 text-amber-700'
+                              }`}
+                              aria-label={overridden ? 'Cập nhật lại TT khách đã ghi đè' : 'Ghi đè TT khách bị che'}
+                              title={overridden ? 'Đã ghi đè TT khách (bấm để sửa)' : 'Ghi đè thông tin khách hàng bị sàn TMĐT che'}
+                            >
+                              {overridden ? <ShieldCheck size={16} /> : <UserPen size={16} />}
+                              {!overridden && (
+                                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />
+                              )}
+                            </button>
+                          );
+                        })()}
                         {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
                           <button onClick={() => handleSyncSingle(order.id)} disabled={syncing} className={`${actionBtn} bg-white border-gray-200 text-blue-600`} aria-label="Đồng bộ lại từ Pancake">
                             <RefreshCw size={16} className={syncing ? 'animate-spin' : ''} />
@@ -3874,59 +3901,80 @@ export default function OrderList() {
                     )}
                     {/* 1. Mã đơn */}
                     <td className="px-4 py-2 font-medium align-top">
-                      <div className="flex flex-col items-start gap-1">
-                        <div
-                          onClick={() => {
-                            const idStr = formatOrderId(order.pancakeOrderId);
-                            copyToClipboard(idStr);
-                            alert(`Đã sao chép mã đơn: ${idStr}`);
-                          }}
-                          className="cursor-pointer hover:text-blue-600 hover:underline"
-                          title="Click để sao chép mã đơn"
-                        >
-                          {formatOrderId(order.pancakeOrderId)}
-                        </div>
-                        
-                        {order.promoCode && (
-                          <span 
-                            className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 mt-0.5"
-                            title={`Mã khuyến mãi áp dụng: ${order.promoCode}`}
-                          >
-                            <Tag size={10} className="text-amber-500 shrink-0" />
-                            <span>{order.promoCode}</span>
-                          </span>
-                        )}
+                      {(() => {
+                        const rawObj = (() => {
+                          if (!order.rawData) return null;
+                          try {
+                            return typeof order.rawData === 'string' ? JSON.parse(order.rawData) : order.rawData;
+                          } catch {
+                            return null;
+                          }
+                        })();
+                        const isTiktokDTC = order.orderSource?.toLowerCase().includes('tiktok') && (rawObj as any)?.page_id?.startsWith?.('ttm_');
+                        const ecomPlatform = !isTiktokDTC ? detectEcomPlatform(order.orderSource) : null;
+                        const originalId = ecomPlatform && rawObj?.id && String(rawObj.id) !== String(order.pancakeOrderId)
+                          ? String(rawObj.id)
+                          : (ecomPlatform && rawObj?.id ? String(rawObj.id) : null);
 
-                        {order.orderSource && /shopee|lazada|tiktok|tiki/i.test(order.orderSource) && !(order.orderSource?.toLowerCase().includes('tiktok') && (order.rawData as any)?.page_id?.startsWith?.('ttm_')) && (
-                          <div className="flex flex-col gap-0.5 items-start">
-                            <div className="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-100 rounded px-1.5 py-0.5 mt-0.5 inline-block cursor-help" title={`Nguồn: ${order.orderSource}`}>
-                              Đơn Ecom
-                            </div>
-                            {(() => {
-                              if (!order.rawData) return null;
-                              try {
-                                const raw = typeof order.rawData === 'string' ? JSON.parse(order.rawData) : order.rawData;
-                                const originalId = raw?.id;
-                                if (!originalId) return null;
-                                return (
+                        return (
+                          <div className="flex items-start gap-2">
+                            {ecomPlatform && (
+                              <EcomPlatformAvatar
+                                platform={ecomPlatform.key}
+                                size={26}
+                                title={`Đơn sàn ${order.orderSource}`}
+                                className="mt-0.5"
+                              />
+                            )}
+                            <div className="flex flex-col items-start gap-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <div
+                                  onClick={() => {
+                                    const idStr = formatOrderId(order.pancakeOrderId);
+                                    copyToClipboard(idStr);
+                                    alert(`Đã sao chép mã đơn: ${idStr}`);
+                                  }}
+                                  className="cursor-pointer hover:text-blue-600 hover:underline font-mono font-bold"
+                                  title="Click để sao chép mã đơn"
+                                >
+                                  {formatOrderId(order.pancakeOrderId)}
+                                </div>
+                                {ecomPlatform && (
                                   <span
-                                    onClick={() => {
-                                      copyToClipboard(String(originalId));
-                                      alert(`Đã sao chép mã đơn gốc: ${originalId}`);
-                                    }}
-                                    className="text-[9px] text-gray-500 font-mono bg-gray-50 border border-gray-200 rounded px-1.5 py-0.5 mt-0.5 cursor-pointer hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-colors inline-block break-all max-w-[85px] leading-tight select-all"
-                                    title="Click để sao chép mã đơn gốc từ POS"
+                                    className={`text-[9px] font-bold border rounded px-1.5 py-0.2 cursor-help ${ecomPlatform.badgeClass}`}
+                                    title={`Nguồn: ${order.orderSource}`}
                                   >
-                                    {originalId}
+                                    {order.orderSource}
                                   </span>
-                                );
-                              } catch (e) {
-                                return null;
-                              }
-                            })()}
+                                )}
+                              </div>
+
+                              {originalId && ecomPlatform && (
+                                <span
+                                  onClick={() => {
+                                    copyToClipboard(originalId);
+                                    alert(`Đã sao chép mã đơn gốc: ${originalId}`);
+                                  }}
+                                  className={`text-[10px] font-semibold font-mono border rounded px-1.5 py-0.5 cursor-pointer transition-colors inline-block break-all max-w-[130px] leading-tight select-all ${ecomPlatform.codeClass}`}
+                                  title="Click để sao chép mã đơn gốc từ POS"
+                                >
+                                  {originalId}
+                                </span>
+                              )}
+
+                              {order.promoCode && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 mt-0.5"
+                                  title={`Mã khuyến mãi áp dụng: ${order.promoCode}`}
+                                >
+                                  <Tag size={10} className="text-amber-500 shrink-0" />
+                                  <span>{order.promoCode}</span>
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        )}
-                      </div>
+                        );
+                      })()}
                     </td>
 
                     {/* 2. Khách hàng */}
@@ -4085,6 +4133,31 @@ export default function OrderList() {
                             <Edit3 size={15} />
                           </button>
                         )}
+
+                        {/* Ghi đè thông tin khách hàng bị sàn TMĐT che (cho đơn eCom đã hoàn thành) */}
+                        {canOverrideMaskedCustomer && canOverrideMaskedEcomOrder(order, 'order_list') && (() => {
+                          const overridden = isOrderCustomerOverridden(order);
+                          return (
+                            <button
+                              onClick={() => setOverrideCustomerOrder(order)}
+                              className={`relative p-1.5 rounded-lg border transition-all cursor-pointer ${
+                                overridden
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200/80 hover:bg-amber-100 shadow-2xs'
+                              }`}
+                              title={
+                                overridden
+                                  ? 'Đã ghi đè thông tin khách eCom (bấm để chỉnh sửa lại)'
+                                  : 'Ghi đè thông tin khách hàng bị sàn TMĐT che'
+                              }
+                            >
+                              {overridden ? <ShieldCheck size={15} /> : <UserPen size={15} />}
+                              {!overridden && (
+                                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 ring-1 ring-white" />
+                              )}
+                            </button>
+                          );
+                        })()}
 
                         {/* Đồng bộ đơn từ Pancake */}
                         {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
@@ -6215,6 +6288,24 @@ export default function OrderList() {
             </div>
           </div>
         </div>
+      )}
+
+      {overrideCustomerOrder && (
+        <MaskedCustomerOverrideModal
+          order={overrideCustomerOrder}
+          context="order_list"
+          onClose={() => setOverrideCustomerOrder(null)}
+          onSuccess={(updatedOrder) => {
+            setOrders((prev) =>
+              prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
+            );
+            setToast({
+              message: 'Đã ghi đè thông tin khách hàng bị che thành công!',
+              type: 'success',
+            });
+            setTimeout(() => setToast(null), 4000);
+          }}
+        />
       )}
 
       {/* Toast Notification overlay */}

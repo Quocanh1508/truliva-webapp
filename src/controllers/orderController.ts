@@ -3098,4 +3098,291 @@ export async function bulkCancelOrders(req: Request, res: Response): Promise<voi
   }
 }
 
+function isEcomOrderSource(orderSource?: string | null): boolean {
+  if (!orderSource) return false;
+  const s = orderSource.toLowerCase();
+  return s.includes('shopee') || s.includes('tiktok') || s.includes('lazada') || s.includes('tiki');
+}
+
+function isMaskedValue(val?: string | null): boolean {
+  if (!val) return false;
+  return val.includes('*');
+}
+
+function isOrderCustomerMaskedOrOverridden(order: {
+  billFullName?: string | null;
+  billPhoneNumber?: string | null;
+  shippingAddress?: any;
+}): boolean {
+  const sa = (order.shippingAddress || {}) as Record<string, any>;
+  if (sa.manualCustomerOverride === true) return true;
+  if (!order.billFullName || !order.billPhoneNumber) return true;
+  if (isMaskedValue(order.billFullName) || isMaskedValue(order.billPhoneNumber)) return true;
+  if (
+    isMaskedValue(sa.full_address) ||
+    isMaskedValue(sa.address) ||
+    isMaskedValue(sa.marketplace_address) ||
+    isMaskedValue(sa.full_name) ||
+    isMaskedValue(sa.phone_number)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * PATCH /api/orders/:id/customer-override
+ * Ghi đè thông tin khách hàng thật cho đơn eCom bị sàn TMĐT che mất dữ liệu.
+ * - Từ màn hình Quản lý dịch vụ (context = 'order_list'): chỉ áp dụng cho đơn eCom đã hoàn thành.
+ * - Từ màn hình Tra cứu lịch sử khách hàng (context = 'customer_history'): áp dụng cho đơn eCom bị che dữ liệu.
+ * - Tự động liên kết Customer thật (không ghi đè bản ghi Customer bị che cũ), cập nhật Serial bị che nếu có,
+ *   gắn cờ manualCustomerOverride để Pancake sync không ghi đè lại dấu '*', và ghi AuditLog đầy đủ.
+ */
+export async function overrideMaskedCustomer(req: Request, res: Response): Promise<void> {
+  try {
+    const id = req.params.id as string;
+    const {
+      customerName,
+      customerPhone,
+      address,
+      province,
+      reason,
+      context
+    } = req.body || {};
+
+    const oldOrder = await prisma.order.findUnique({
+      where: { id },
+      include: {
+        customer: true,
+        serials: true,
+      }
+    });
+
+    if (!oldOrder) {
+      res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+      return;
+    }
+
+    if (oldOrder.pancakeOrderId < 0 || !isEcomOrderSource(oldOrder.orderSource)) {
+      res.status(400).json({ error: 'Chức năng này chỉ áp dụng cho đơn hàng từ sàn TMĐT (Shopee, TikTok, Lazada, Tiki)' });
+      return;
+    }
+
+    if (!isOrderCustomerMaskedOrOverridden(oldOrder)) {
+      res.status(400).json({ error: 'Đơn hàng này không bị che thông tin khách hàng' });
+      return;
+    }
+
+    if (context === 'order_list' && oldOrder.adminStatus !== 'hoàn thành') {
+      res.status(400).json({ error: 'Tại Quản lý dịch vụ, chỉ hỗ trợ ghi đè dữ liệu khách hàng cho đơn eCom đã hoàn thành' });
+      return;
+    }
+
+    const cleanName = typeof customerName === 'string' ? customerName.trim() : '';
+    const rawPhone = typeof customerPhone === 'string' ? customerPhone.replace(/[\s.\-()]/g, '').trim() : '';
+    const cleanPhone = rawPhone.startsWith('+84')
+      ? `0${rawPhone.slice(3)}`
+      : rawPhone.startsWith('84') && rawPhone.length === 11
+        ? `0${rawPhone.slice(2)}`
+        : rawPhone;
+    const cleanAddress = typeof address === 'string' ? address.trim() : '';
+    const normProvince = typeof province === 'string' && province.trim()
+      ? (normalizeProvince(province.trim()) || province.trim())
+      : '';
+    const cleanReason = typeof reason === 'string' && reason.trim()
+      ? reason.trim()
+      : 'Ghi đè thông tin khách hàng bị sàn TMĐT che';
+
+    if (!cleanName || cleanName.length < 2) {
+      res.status(400).json({ error: 'Vui lòng nhập họ tên khách hàng hợp lệ (tối thiểu 2 ký tự)' });
+      return;
+    }
+    if (cleanName.includes('*')) {
+      res.status(400).json({ error: 'Họ tên khách hàng ghi đè không được chứa ký tự che (*)' });
+      return;
+    }
+    if (!cleanPhone || cleanPhone.includes('*') || !/^0\d{9,10}$/.test(cleanPhone)) {
+      res.status(400).json({ error: 'Vui lòng nhập số điện thoại Việt Nam hợp lệ (10-11 số, bắt đầu bằng 0, không chứa ký tự *)' });
+      return;
+    }
+    if (cleanAddress && cleanAddress.includes('*')) {
+      res.status(400).json({ error: 'Địa chỉ ghi đè không được chứa ký tự che (*)' });
+      return;
+    }
+
+    const oldAddr = (oldOrder.shippingAddress || {}) as Record<string, any>;
+    const finalProvince = normProvince || oldAddr.province_name || oldAddr.province || '';
+    const finalAddress = cleanAddress || (!isMaskedValue(oldAddr.full_address) ? (oldAddr.full_address || '') : '');
+
+    // 1. Tìm hoặc tạo Customer thật theo SĐT mới (TUYỆT ĐỐI không sửa đè SĐT của bản ghi Customer cũ bị che dấu '*')
+    let resolvedCustomerId = oldOrder.customerId;
+    const existingCustomer = await prisma.customer.findFirst({
+      where: { phoneNumber: cleanPhone }
+    });
+
+    if (existingCustomer) {
+      resolvedCustomerId = existingCustomer.id;
+      const custPatch: any = {};
+      if (!existingCustomer.fullName || existingCustomer.fullName === 'Không rõ' || isMaskedValue(existingCustomer.fullName)) {
+        custPatch.fullName = cleanName;
+      }
+      if (finalAddress && (!existingCustomer.fullAddress || isMaskedValue(existingCustomer.fullAddress))) {
+        custPatch.address = finalAddress;
+        custPatch.fullAddress = finalAddress;
+      }
+      if (finalProvince && !existingCustomer.provinceName) {
+        custPatch.provinceName = finalProvince;
+      }
+      if (Object.keys(custPatch).length > 0) {
+        await prisma.customer.update({
+          where: { id: existingCustomer.id },
+          data: custPatch
+        });
+      }
+    } else {
+      const createdCustomer = await prisma.customer.create({
+        data: {
+          fullName: cleanName,
+          phoneNumber: cleanPhone,
+          address: finalAddress || null,
+          fullAddress: finalAddress || null,
+          provinceName: finalProvince || null,
+          source: oldOrder.orderSource || 'eCom'
+        }
+      });
+      resolvedCustomerId = createdCustomer.id;
+    }
+
+    // 2. Ghép shippingAddress giữ nguyên metadata hành chính cũ + gắn cờ bảo vệ manualCustomerOverride
+    const newShippingAddress = {
+      ...oldAddr,
+      full_name: cleanName,
+      phone_number: cleanPhone,
+      address: finalAddress || oldAddr.address || '',
+      full_address: finalAddress || oldAddr.full_address || '',
+      province_name: finalProvince || oldAddr.province_name || '',
+      province: finalProvince || oldAddr.province || '',
+      manualCustomerOverride: true,
+      overriddenAt: new Date().toISOString(),
+      overriddenBy: req.user?.fullName || req.user?.username || 'Admin',
+      overriddenReason: cleanReason,
+    };
+
+    const changes: any[] = [];
+    if (cleanName !== oldOrder.billFullName) {
+      changes.push({ field: 'billFullName', from: oldOrder.billFullName, to: cleanName });
+    }
+    if (cleanPhone !== oldOrder.billPhoneNumber) {
+      changes.push({ field: 'billPhoneNumber', from: oldOrder.billPhoneNumber, to: cleanPhone });
+    }
+    if (resolvedCustomerId !== oldOrder.customerId) {
+      changes.push({ field: 'customerId', from: oldOrder.customerId, to: resolvedCustomerId });
+    }
+    if (
+      newShippingAddress.full_address !== (oldAddr.full_address || '') ||
+      newShippingAddress.province_name !== (oldAddr.province_name || '')
+    ) {
+      changes.push({
+        field: 'shippingAddress',
+        from: oldAddr.full_address || '',
+        to: newShippingAddress.full_address || ''
+      });
+    }
+
+    const updatedOrder = await prisma.order.update({
+      where: { id },
+      data: {
+        billFullName: cleanName,
+        billPhoneNumber: cleanPhone,
+        customerId: resolvedCustomerId,
+        shippingAddress: newShippingAddress,
+      },
+      include: {
+        customer: true,
+        items: true,
+        assignedKtv: {
+          select: { id: true, fullName: true, username: true, phoneNumber: true }
+        },
+        salesKtv: {
+          select: { id: true, fullName: true, username: true, phoneNumber: true }
+        },
+        mainStation: {
+          select: { id: true, name: true }
+        },
+        techStation: {
+          select: { id: true, name: true }
+        },
+        serials: {
+          select: {
+            id: true,
+            serialNumber: true,
+            model: true,
+            productLine: true,
+            status: true,
+            activationDate: true,
+            warrantyExpiryDate: true,
+            customerConfirmationDate: true,
+          }
+        },
+        serviceReports: {
+          orderBy: { createdAt: 'desc' },
+          take: 5
+        }
+      }
+    });
+
+    // 3. Đồng bộ lại tên/SĐT/địa chỉ thật cho các Serial gắn với đơn này nếu Serial đang bị che hoặc trống
+    if (oldOrder.serials && oldOrder.serials.length > 0) {
+      for (const s of oldOrder.serials) {
+        const serialPatch: any = {};
+        if (!s.customerName || isMaskedValue(s.customerName)) {
+          serialPatch.customerName = cleanName;
+        }
+        if (!s.customerPhone || isMaskedValue(s.customerPhone)) {
+          serialPatch.customerPhone = cleanPhone;
+        }
+        if (finalAddress && (!s.address || isMaskedValue(s.address))) {
+          serialPatch.address = finalAddress;
+        }
+        if (finalProvince && !s.province) {
+          serialPatch.province = finalProvince;
+        }
+        if (Object.keys(serialPatch).length > 0) {
+          await prisma.serial.update({
+            where: { id: s.id },
+            data: serialPatch
+          });
+        }
+      }
+    }
+
+    // 4. Ghi nhận AuditLog bắt buộc (Rule 7)
+    await prisma.auditLog.create({
+      data: {
+        entityType: 'Order',
+        entityId: id,
+        action: 'customer_override',
+        changes: [
+          ...changes,
+          { field: 'reason', from: null, to: cleanReason },
+          { field: 'sourceScreen', from: null, to: context || 'unknown' },
+        ],
+        userId: req.user?.id || 'system',
+        userName: req.user?.fullName || req.user?.username || 'Hệ thống'
+      }
+    });
+
+    broadcastEvent('ORDER_UPDATED', { orderId: updatedOrder.id, pancakeOrderId: updatedOrder.pancakeOrderId });
+
+    res.json({
+      success: true,
+      message: 'Đã ghi đè thông tin khách hàng thành công',
+      order: updatedOrder,
+    });
+  } catch (error: any) {
+    logger.error('Override masked customer error', { error: error.message });
+    res.status(500).json({ error: 'Lỗi khi ghi đè thông tin khách hàng' });
+  }
+}
+
 

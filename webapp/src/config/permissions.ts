@@ -109,6 +109,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     addedAt: 'v1.0'
   },
   {
+    key: 'ORDER_OVERRIDE_MASKED_CUSTOMER',
+    module: 'orders',
+    name: 'Ghi đè thông tin khách hàng bị sàn TMĐT che',
+    description: 'Cho phép cập nhật, ghi đè tên, SĐT và địa chỉ thật cho đơn eCom bị sàn TMĐT che dữ liệu tại Quản lý dịch vụ (đơn đã hoàn thành) và Tra cứu lịch sử khách hàng',
+    defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR', 'HOTLINE', 'SALE_SUPERVISOR', 'SALER'],
+    addedAt: '2026-12-08'
+  },
+  {
     key: 'ORDER_CANCEL',
     module: 'orders',
     name: 'Hủy đơn & Hủy đơn hàng loạt',

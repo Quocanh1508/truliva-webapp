@@ -39,7 +39,7 @@ export function isHotlineSuperUser(role?: string): boolean {
 
 /**
  * GET /api/hotlines/search-customer?q=... (hoặc phone=..., serial=...)
- * Tra cứu toàn bộ lịch sử KH theo Tên, Số điện thoại (chính/phụ) hoặc ID Sản phẩm / Serial
+ * Tra cứu toàn bộ lịch sử KH theo Tên, Số điện thoại (chính/phụ), Mã đơn hàng (eCom/hệ thống) hoặc ID Sản phẩm / Serial
  */
 export async function searchCustomerHistory(req: Request, res: Response) {
   try {
@@ -86,12 +86,30 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       });
     }
 
-    // 1. Tìm các SĐT & Serial liên quan từ tất cả các bảng
+    // 1. Tìm các SĐT, Serial & Mã đơn liên quan từ tất cả các bảng
     const numericQuery = queryParam.replace(/^[#M]/i, '').trim();
     const isNumeric = /^\d+$/.test(numericQuery);
-    const parsedOrderId = isNumeric ? Number(numericQuery) : null;
+    const MAX_INT32 = 2147483647;
+    const parsedNum = isNumeric ? Number(numericQuery) : NaN;
+    const parsedOrderId = (!isNaN(parsedNum) && parsedNum > 0 && parsedNum <= MAX_INT32) ? parsedNum : null;
+    // Nhận diện từ khóa có dạng mã đơn hàng (eCom Shopee/TikTok/Lazada, ORD..., TRU-..., không có khoảng trắng, có chứa số)
+    const isLikelyOrderCode = queryParam.length >= 6 && !/\s/.test(queryParam) && /\d/.test(queryParam);
 
-    const [dbCustomers, dbOrders, dbSerials, dbHotlineTickets] = await Promise.all([
+    const canSeeLegacy = !req.query.phone
+      && await checkDynamicPermission(user.role, 'HOTLINE_SEARCH_CUSTOMER', user.group, user.id);
+
+    const orderSearchOr: any[] = [
+      { billPhoneNumber: { contains: queryParam } },
+      { billFullName: { contains: queryParam, mode: 'insensitive' } },
+      { items: { some: { productName: { contains: queryParam, mode: 'insensitive' } } } },
+      ...(parsedOrderId ? [{ pancakeOrderId: parsedOrderId }, { pancakeOrderId: -parsedOrderId }] : []),
+      ...(queryParam.length >= 4 && !/\s/.test(queryParam)
+        ? [{ rawData: { path: ['id'], string_contains: queryParam, mode: 'insensitive' } }]
+        : []),
+      ...(isLikelyOrderCode ? [{ note: { contains: queryParam, mode: 'insensitive' } }] : [])
+    ];
+
+    const [dbCustomers, dbOrders, dbSerials, dbHotlineTickets, dbLegacyMatches] = await Promise.all([
       prisma.customer.findMany({
         where: {
           OR: [
@@ -103,15 +121,10 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       }),
       prisma.order.findMany({
         where: {
-          OR: [
-            { billPhoneNumber: { contains: queryParam } },
-            { billFullName: { contains: queryParam, mode: 'insensitive' } },
-            { items: { some: { productName: { contains: queryParam, mode: 'insensitive' } } } },
-            ...(parsedOrderId ? [{ pancakeOrderId: parsedOrderId }, { pancakeOrderId: -parsedOrderId }] : [])
-          ]
+          OR: orderSearchOr
         },
-        select: { billPhoneNumber: true, customerId: true },
-        take: 20
+        select: { id: true, billPhoneNumber: true, customerId: true },
+        take: 25
       }),
       prisma.serial.findMany({
         where: {
@@ -139,7 +152,19 @@ export async function searchCustomerHistory(req: Request, res: Response) {
         },
         select: { customerPhone: true, serialNumber: true },
         take: 20
-      })
+      }),
+      (canSeeLegacy && isLikelyOrderCode)
+        ? prisma.legacyServiceHistory.findMany({
+            where: {
+              OR: [
+                { legacyOrderCode: { contains: queryParam, mode: 'insensitive' } },
+                { note: { contains: queryParam, mode: 'insensitive' } }
+              ]
+            },
+            select: { customerPhone: true, serialNumber: true },
+            take: 15
+          })
+        : Promise.resolve([])
     ]);
 
     // Gom tập hợp SĐT & Serial tìm thấy
@@ -163,9 +188,14 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       if (h.customerPhone) phoneSet.add(h.customerPhone.trim());
       if (h.serialNumber) serialSet.add(h.serialNumber.trim());
     });
+    dbLegacyMatches.forEach(l => {
+      if (l.customerPhone) phoneSet.add(l.customerPhone.trim());
+      if (l.serialNumber) serialSet.add(l.serialNumber.trim());
+    });
 
     const matchedPhones = Array.from(phoneSet).filter(p => p.length >= 4);
     const matchedSerials = Array.from(serialSet).filter(s => s.length >= 3);
+    const matchedOrderIds = dbOrders.map(o => o.id);
     const matchedCustomerIds = Array.from(new Set([
       ...dbCustomers.map(c => c.id),
       ...dbOrders.map(o => o.customerId).filter(Boolean) as string[]
@@ -219,6 +249,7 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       prisma.order.findMany({
         where: {
           OR: [
+            ...(matchedOrderIds.length > 0 ? [{ id: { in: matchedOrderIds } }] : []),
             ...(matchedPhones.length > 0 ? [{ billPhoneNumber: { in: matchedPhones } }] : []),
             ...(matchedCustomerIds.length > 0 ? [{ customerId: { in: matchedCustomerIds } }] : []),
             ...(matchedSerials.length > 0 ? [
@@ -233,6 +264,7 @@ export async function searchCustomerHistory(req: Request, res: Response) {
         select: {
           id: true,
           pancakeOrderId: true,
+          rawData: true,
           billFullName: true,
           billPhoneNumber: true,
           shippingAddress: true,
@@ -348,17 +380,29 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       })
     ]);
 
+    // Gắn mã đơn eCom (rawData.id nếu khác pancakeOrderId) và lược bỏ rawData để giữ payload gọn
+    const formattedOrders = finalOrders.map((o: any) => {
+      const { rawData, ...rest } = o;
+      const rawId = rawData && typeof rawData === 'object' && rawData.id != null ? String(rawData.id).trim() : '';
+      const ecomOrderCode = rawId && rawId !== String(o.pancakeOrderId) ? rawId : null;
+      return {
+        ...rest,
+        ecomOrderCode
+      };
+    });
+
     // E. Lịch sử dịch vụ cũ (import ẩn, bảng legacy_service_histories).
     // Dữ liệu không public: luôn kiểm tra quyền HOTLINE_SEARCH_CUSTOMER (kể cả khi tra theo SĐT, vốn được miễn quyền ở trên),
     // và bỏ qua lời gọi gợi ý SĐT (?phone=) của các form.
     let legacyServiceHistory: any[] = [];
-    const canSeeLegacy = !req.query.phone
-      && await checkDynamicPermission(user.role, 'HOTLINE_SEARCH_CUSTOMER', user.group, user.id);
     if (canSeeLegacy) {
       const legacyOr: any[] = [
         { customerName: { contains: queryParam, mode: 'insensitive' } },
-        { legacyOrderCode: { equals: queryParam, mode: 'insensitive' } }
+        queryParam.length >= 4
+          ? { legacyOrderCode: { contains: queryParam, mode: 'insensitive' } }
+          : { legacyOrderCode: { equals: queryParam, mode: 'insensitive' } }
       ];
+      if (isLikelyOrderCode) legacyOr.push({ note: { contains: queryParam, mode: 'insensitive' } });
       if (matchedPhones.length > 0) legacyOr.push({ customerPhone: { in: matchedPhones } });
       if (/^\d{4,}$/.test(queryParam)) legacyOr.push({ customerPhone: { contains: queryParam } });
       if (matchedSerials.length > 0) legacyOr.push({ serialNumber: { in: matchedSerials } });
@@ -398,8 +442,8 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       query: queryParam,
       customers: finalCustomers,
       serials: finalSerials,
-      orders: finalOrders,
-      serviceOrders: finalOrders,
+      orders: formattedOrders,
+      serviceOrders: formattedOrders,
       legacyServiceHistory,
       hotlineTickets: finalHotlineTickets
     });

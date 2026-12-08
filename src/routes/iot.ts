@@ -87,52 +87,108 @@ function formatTelemetry(tel: any) {
 
 /**
  * GET /api/iot/devices
- * Danh sách tất cả thiết bị IoT
+ * Danh sách thiết bị IoT có hỗ trợ phân trang, tìm kiếm và lọc trạng thái (tối ưu cho hàng chục nghìn thiết bị)
  */
 router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async (req: Request, res: Response): Promise<void> => {
   try {
     // Mặc định ẩn máy đã lưu trữ; ?includeArchived=true để xem cả máy đã lưu trữ
     const includeArchived = req.query.includeArchived === 'true';
-    const devices = await prisma.iotDevice.findMany({
-      where: includeArchived ? {} : { isArchived: false },
-      orderBy: { lastSeenAt: 'desc' },
-      include: {
-        _count: {
-          select: {
-            telemetryData: true,
-            alerts: { where: { isResolved: false } }
-          }
-        }
-      }
-    });
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+    const search = String(req.query.search || '').trim();
+    const status = String(req.query.status || 'all').toLowerCase();
 
-    // Liên kết thông tin máy & khách hàng từ bảng Serial (nếu có)
-    const serialNumbers = devices.map(d => d.serialNumber);
-    const serialRecords = await prisma.serial.findMany({
-      where: { serialNumber: { in: serialNumbers } },
-      select: {
-        serialNumber: true,
-        model: true,
-        productLine: true,
-        customerName: true,
-        customerPhone: true,
-        status: true,
-        activationDate: true,
-      }
-    });
-    const serialMap = new Map(serialRecords.map(s => [s.serialNumber, s]));
+    const baseWhere: any = includeArchived ? {} : { isArchived: false };
+    const where: any = { ...baseWhere };
 
-    // Get latest telemetry for each device
+    if (status === 'online') {
+      where.isOnline = true;
+    } else if (status === 'offline') {
+      where.isOnline = false;
+    } else if (status === 'alerts') {
+      where.alerts = { some: { isResolved: false } };
+    }
+
+    if (search) {
+      // Tìm thêm trong bảng Serial (theo tên khách, SĐT, model, dòng máy)
+      const matchedSerials = await prisma.serial.findMany({
+        where: {
+          OR: [
+            { serialNumber: { contains: search, mode: 'insensitive' } },
+            { customerName: { contains: search, mode: 'insensitive' } },
+            { customerPhone: { contains: search } },
+            { model: { contains: search, mode: 'insensitive' } },
+            { productLine: { contains: search, mode: 'insensitive' } },
+          ],
+        },
+        select: { serialNumber: true },
+        take: 200,
+      });
+      const serialSet = Array.from(new Set(matchedSerials.map((s) => s.serialNumber)));
+      where.OR = [
+        { serialNumber: { contains: search, mode: 'insensitive' } },
+        ...(serialSet.length > 0 ? [{ serialNumber: { in: serialSet } }] : []),
+      ];
+    }
+
+    const [totalFiltered, totalAll, onlineCount, devices] = await Promise.all([
+      prisma.iotDevice.count({ where }),
+      prisma.iotDevice.count({ where: baseWhere }),
+      prisma.iotDevice.count({ where: { ...baseWhere, isOnline: true } }),
+      prisma.iotDevice.findMany({
+        where,
+        orderBy: [
+          { isOnline: 'desc' },
+          { lastSeenAt: { sort: 'desc', nulls: 'last' } },
+          { serialNumber: 'asc' },
+        ],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          _count: {
+            select: {
+              telemetryData: true,
+              alerts: { where: { isResolved: false } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    // Liên kết thông tin máy & khách hàng từ bảng Serial (chỉ cho đúng các thiết bị trên trang hiện tại)
+    const serialNumbers = devices.map((d) => d.serialNumber);
+    const serialRecords =
+      serialNumbers.length > 0
+        ? await prisma.serial.findMany({
+            where: { serialNumber: { in: serialNumbers } },
+            select: {
+              serialNumber: true,
+              model: true,
+              productLine: true,
+              customerName: true,
+              customerPhone: true,
+              status: true,
+              activationDate: true,
+            },
+          })
+        : [];
+    const serialMap = new Map(serialRecords.map((s) => [s.serialNumber, s]));
+
+    // Chỉ lấy latestTelemetry cho máy đã từng gửi dữ liệu trên trang hiện tại (tránh query thừa)
     const devicesWithLatest = await Promise.all(
       devices.map(async (device) => {
-        const latestTelemetry = await prisma.iotTelemetry.findFirst({
-          where: { deviceId: device.id },
-          orderBy: { recordedAt: 'desc' }
-        });
+        const latestTelemetry =
+          device._count.telemetryData > 0
+            ? await prisma.iotTelemetry.findFirst({
+                where: { deviceId: device.id },
+                orderBy: { recordedAt: 'desc' },
+              })
+            : null;
 
         // Đọc live payload mới nhất để UI luôn cập nhật realtime
         const { latestPayload, latestPayloadAt, _count, ...deviceFields } = device;
-        const liveData = (typeof latestPayload === 'object' && latestPayload !== null) ? (latestPayload as any) : null;
+        const liveData =
+          typeof latestPayload === 'object' && latestPayload !== null ? (latestPayload as any) : null;
 
         const effectiveTelemetry = liveData
           ? {
@@ -141,7 +197,11 @@ router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async
               rawPayload: liveData,
               tdsOut: liveData.tdsOut != null ? Number(liveData.tdsOut) : latestTelemetry?.tdsOut,
               tdsIn: liveData.tdsIn != null ? Number(liveData.tdsIn) : latestTelemetry?.tdsIn,
-              recordedAt: latestPayloadAt || latestTelemetry?.recordedAt || device.lastSeenAt || new Date().toISOString()
+              recordedAt:
+                latestPayloadAt ||
+                latestTelemetry?.recordedAt ||
+                device.lastSeenAt ||
+                new Date().toISOString(),
             }
           : latestTelemetry;
 
@@ -150,7 +210,11 @@ router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async
           _count,
           serialInfo: serialMap.get(device.serialNumber) || null,
           // Dòng máy (2/3 lõi) — nguồn duy nhất dùng chung với logic cảnh báo trong mqttService
-          modelConfig: resolveIotModel(serialMap.get(device.serialNumber), device.serialNumber, liveData ?? latestTelemetry?.rawPayload),
+          modelConfig: resolveIotModel(
+            serialMap.get(device.serialNumber),
+            device.serialNumber,
+            liveData ?? latestTelemetry?.rawPayload
+          ),
           latestTelemetry: formatTelemetry(effectiveTelemetry),
           unresolvedAlerts: device._count.alerts,
           totalReadings: device._count.telemetryData,
@@ -158,7 +222,20 @@ router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async
       })
     );
 
-    res.json({ devices: devicesWithLatest });
+    res.json({
+      devices: devicesWithLatest,
+      pagination: {
+        page,
+        limit,
+        total: totalFiltered,
+        totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
+      },
+      stats: {
+        total: totalAll,
+        online: onlineCount,
+        offline: Math.max(0, totalAll - onlineCount),
+      },
+    });
   } catch (error: any) {
     logger.error('IoT API: Get devices error', { error: error.message });
     res.status(500).json({ error: 'Lỗi khi lấy danh sách thiết bị' });

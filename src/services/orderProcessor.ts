@@ -161,6 +161,10 @@ export async function processOrderEvent(rawEventId: string | null, payload: any)
         warehouseInfo: true,
         workType: true,
         checkoutLink: true,
+        billFullName: true,
+        billPhoneNumber: true,
+        customerId: true,
+        shippingAddress: true,
         rawData: true,
         pancakeUpdatedAt: true,
         items: {
@@ -364,6 +368,40 @@ export async function processOrderEvent(rawEventId: string | null, payload: any)
       adminStatus: newAdminStatus, // mapped status
       rawData: payload,
     };
+
+    // ── Bảo vệ thông tin khách hàng đã được ghi đè thủ công (Ecom Masked Customer Override Protection) ──
+    // Tránh trường hợp Pancake POS đồng bộ lại đơn sàn TMĐT mang dữ liệu che dấu '*' ghi đè lên dữ liệu thật user đã nhập.
+    if (existingOrder) {
+      const existingSa = (existingOrder.shippingAddress || {}) as Record<string, any>;
+      const incomingSa = (orderData.shippingAddress || {}) as Record<string, any>;
+      const isManuallyOverridden = existingSa.manualCustomerOverride === true;
+
+      const existingNameClean = Boolean(existingOrder.billFullName && !existingOrder.billFullName.includes('*'));
+      const incomingNameMasked = !orderData.billFullName || String(orderData.billFullName).includes('*');
+      if ((isManuallyOverridden || existingNameClean) && incomingNameMasked) {
+        orderData.billFullName = existingOrder.billFullName;
+      }
+
+      const existingPhoneClean = Boolean(existingOrder.billPhoneNumber && !existingOrder.billPhoneNumber.includes('*'));
+      const incomingPhoneMasked = !orderData.billPhoneNumber || String(orderData.billPhoneNumber).includes('*');
+      if ((isManuallyOverridden || existingPhoneClean) && incomingPhoneMasked) {
+        orderData.billPhoneNumber = existingOrder.billPhoneNumber;
+        if (existingOrder.customerId) {
+          orderData.customerId = existingOrder.customerId;
+        }
+      }
+
+      const existingAddrClean = Boolean(
+        existingSa.full_address && !String(existingSa.full_address).includes('*')
+      );
+      const incomingAddrMasked =
+        !incomingSa.full_address ||
+        String(incomingSa.full_address).includes('*') ||
+        String(incomingSa.address || '').includes('*');
+      if ((isManuallyOverridden || existingAddrClean) && incomingAddrMasked && existingOrder.shippingAddress) {
+        orderData.shippingAddress = existingOrder.shippingAddress;
+      }
+    }
 
     // Đồng bộ kho hàng từ Pancake POS và bảo tồn khi payload không chứa warehouse_id
     if (!payload.warehouse_id && existingOrder && existingOrder.warehouseId) {

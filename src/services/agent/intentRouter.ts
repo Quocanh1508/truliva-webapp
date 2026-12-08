@@ -8,14 +8,22 @@ export interface RoutePlan {
   toolsToRun: ToolName[];
   ragQuery: string;
   allowHotlineEscalation: boolean;
+  includeAlternatives?: boolean;
+  isHesitationAfterQuote?: boolean;
 }
 
 // Sử dụng ranh giới Unicode thay cho \b vì \b trong JS không nhận diện đúng ký tự có dấu tiếng Việt
 const INQUIRY_DOMAIN_KEYWORD_RE =
-  /(?:^|[^\p{L}\p{N}])(giá|bao\s*nhiêu|thông\s*số|kích\s*thước|công\s*suất|bảo\s*hành|kích\s*hoạt|serial|lõi|màng|ro|thay|sửa|lỗi|rò|chảy|xì|kêu|hỏng|tư\s*vấn|hỏi|cho\s*xin|mua|đặt|combo|khuyến\s*mãi|ưu\s*đãi|voucher|giảm|đổi|trả|địa\s*chỉ|hotline|tổng\s*đài|số\s*điện\s*thoại|liên\s*hệ|còn\s*hàng|máy|vòi|bơm|tds|wifi|iot|lắp)(?=$|[^\p{L}\p{N}])/iu;
+  /(?:^|[^\p{L}\p{N}])(giá|gia|bao\s*nhiêu|bao\s*nhieu|bn|bnhiu|ib|thông\s*số|thong\s*so|kích\s*thước|kich\s*thuoc|công\s*suất|cong\s*suat|bảo\s*hành|bao\s*hanh|kích\s*hoạt|kich\s*hoat|serial|lõi|loi|màng|ro|thay|sửa|sua|lỗi|rò|chảy|xì|kêu|hỏng|tư\s*vấn|tu\s*van|hỏi|cho\s*xin|mua|đặt|combo|khuyến\s*mãi|khuyen\s*mai|ưu\s*đãi|uu\s*dai|voucher|giảm|giam|đổi|trả|trả\s*góp|tra\s*gop|địa\s*chỉ|dia\s*chi|showroom|cửa\s*hàng|cua\s*hang|tỉnh|tinh|khoan\s*đá|khoan\s*da|âm\s*tủ|am\s*tu|treo\s*tường|treo\s*tuong|để\s*bàn|de\s*ban|nóng|nong|lạnh|lanh|uống|uong|đun|dun|nấu|nau|giếng|gieng|phèn|phen|khoáng|khoang|tốn\s*điện|ton\s*dien|ổ\s*điện|o\s*dien|trừa|trua|chừa|chua|thu\s*cũ|thu\s*cu|đắt|dat|mắc|mac|rẻ|re|tài\s*chính|tai\s*chinh|tham\s*khảo|tham\s*khao|hotline|tổng\s*đài|số\s*điện\s*thoại|liên\s*hệ|lien\s*he|còn\s*hàng|máy|may|vòi|voi|bơm|tds|wifi|iot|lắp|lap)(?=$|[^\p{L}\p{N}])/iu;
 
 const PURE_GREETING_PHRASE_RE =
-  /^(?:xin\s+chào|chào|alo|hi|hello|hey|cảm\s+ơn|cám\s+ơn|thanks|thank\s+you|tks|ok|oki|oke|okay|dạ|vâng|ừ|tuyệt|tốt\s+quá|bye|tạm\s+biệt|shop|ad|admin|truliva|em|anh|chị|bạn|ơi|nhé|nha|ạ|rồi|\s)+$/iu;
+  /^(?:xin\s+chào|xin\s+chao|chào|chao|alo|hi|hello|hey|cảm\s+ơn|cám\s+ơn|cam\s+on|thanks|thank\s+you|tks|ok|oki|oke|okay|dạ|da|vâng|vang|ừ|tuyệt|tốt\s+quá|bye|tạm\s+biệt|shop|ad|admin|truliva|em|anh|chị|chi|bạn|ban|ơi|oi|nhé|nhe|nha|ạ|a|rồi|roi|\s)+$/iu;
+
+const POLITE_THANKS_HESITATION_RE =
+  /(?:cảm\s*ơn|cám\s*ơn|cam\s*on|thanks|thank\s*you|tks|tham\s*khảo|tham\s*khao|quá\s*tài\s*chính|qua\s*tai\s*chinh|tài\s*chính|tai\s*chinh|đắt|dat\s*qua|mắc|mac\s*qua|cao\s*quá|cao\s*qua)/iu;
+
+const ALTERNATIVE_OR_COMPARISON_RE =
+  /(?:tham\s*khảo|tham\s*khao|tài\s*chính|tai\s*chinh|đắt|dat\s*qua|mắc|mac\s*qua|cao\s*quá|cao\s*qua|rẻ\s*hơn|re\s*hon|tiết\s*kiệm|tiet\s*kiem|ít\s*người|it\s*nguoi|ít\s*thành\s*viên|it\s*thanh\s*vien|[1-4]\s*(?:người|nguoi|thành\s*viên|thanh\s*vien)|mẫu\s*khác|mau\s*khac|loại\s*khác|loai\s*khac|dòng\s*khác|dong\s*khac|mẫu\s*nào|mau\s*nao|loại\s*nào|loai\s*nao|dòng\s*nào|dong\s*nao|so\s*sánh|so\s*sanh|khác\s*nhau|khac\s*nhau)/iu;
 
 const URGENT_TROUBLESHOOT_RE =
   /(?:rò\s*(?:rỉ|nước)|chảy\s*nước|xì\s*nước|chập\s*điện|mùi\s*khét|bốc\s*khói|kêu\s*to|không\s*ra\s*nước|báo\s*lỗi|mã\s*lỗi|sửa\s*gấp|cần\s*thợ)/iu;
@@ -69,7 +77,16 @@ export function routeIntent(params: {
     };
   }
 
-  if (isPureGreetingOrChitchat(cleanText, params.imageCount, detectedModels)) {
+  // Khi khách đã đang xem một model (activeModels > 0) mà chỉ đáp "Chị cảm ơn em" / "Cảm ơn shop",
+  // đó thường là tín hiệu ngợp giá/chần chừ trên thực tế Pancake -> mở bảng giá các mẫu tiết kiệm để gợi ý khéo
+  const isHesitationAfterQuote =
+    params.activeModels.length > 0 &&
+    detectedModels.length === 0 &&
+    params.imageCount === 0 &&
+    cleanText.length <= 80 &&
+    POLITE_THANKS_HESITATION_RE.test(cleanText);
+
+  if (!isHesitationAfterQuote && isPureGreetingOrChitchat(cleanText, params.imageCount, detectedModels)) {
     return {
       intent: 'GREETING_CHITCHAT',
       detectedModels,
@@ -79,6 +96,9 @@ export function routeIntent(params: {
       allowHotlineEscalation: false,
     };
   }
+
+  const includeAlternatives =
+    isHesitationAfterQuote || ALTERNATIVE_OR_COMPARISON_RE.test(cleanText);
 
   let ragQuery = cleanText;
   if (!ragQuery && params.imageCount > 0) {
@@ -130,6 +150,8 @@ export function routeIntent(params: {
       toolsToRun: ['lookup_catalog', 'search_rag', 'match_faq'],
       ragQuery,
       allowHotlineEscalation: false,
+      includeAlternatives,
+      isHesitationAfterQuote,
     };
   }
 
@@ -140,5 +162,7 @@ export function routeIntent(params: {
     toolsToRun: ['lookup_catalog', 'search_rag', 'match_faq'],
     ragQuery,
     allowHotlineEscalation: false,
+    includeAlternatives,
+    isHesitationAfterQuote,
   };
 }

@@ -6,7 +6,14 @@ import logger from '../utils/logger';
 import { verifyPancakeToken } from '../middleware/auth';
 import { validateWebhookPayload } from '../middleware/validatePayload';
 import { routeEvent } from '../services/eventRouter';
-import { processFacebookMessageWithAI, enqueueFacebookMessage } from '../services/facebookAiBot';
+import {
+  processFacebookMessageWithAI,
+  enqueueFacebookMessage,
+  extractFacebookReferral,
+  rememberFacebookAdReferral,
+  extractFacebookAttachmentContext,
+  handleFacebookPageEcho,
+} from '../services/facebookAiBot';
 
 const router = Router();
 
@@ -312,35 +319,56 @@ router.post('/facebook', (req: Request, res: Response): void => {
           for (const event of entry.messaging) {
             const senderId = event.sender?.id;
 
-            // Bỏ qua tin nhắn do chính Trang gửi đi (is_echo) để tránh lặp vô tận
+            // Khi Fanpage gửi tin đi (is_echo): bỏ qua echo của chính AI Bot và câu chào tự động Meta Ads,
+            // nhưng nếu phát hiện chuyên viên Sales thật gõ trả lời thì tự động tạm dừng AI để nhường quyền cho Sales.
             if (event.message && event.message.is_echo) {
+              const customerRecipientId = event.recipient?.id;
+              if (customerRecipientId) {
+                handleFacebookPageEcho({
+                  recipientId: customerRecipientId,
+                  mid: event.message.mid,
+                  text: event.message.text || '',
+                  hasAttachments:
+                    Array.isArray(event.message.attachments) && event.message.attachments.length > 0,
+                });
+              }
               continue;
             }
 
-            if (event.message && senderId) {
-              const text = event.message.text || '';
-              const imageUrls: string[] = [];
+            const referral = extractFacebookReferral(event);
 
-              if (Array.isArray(event.message.attachments)) {
-                for (const att of event.message.attachments) {
-                  if (att.type === 'image' && att.payload?.url) {
-                    imageUrls.push(att.payload.url);
-                  }
-                }
+            if (event.message && senderId) {
+              const rawText = (event.message.text || '').trim();
+              const { imageUrls, cardDescriptions } = extractFacebookAttachmentContext(
+                event.message.attachments
+              );
+
+              const textParts: string[] = [];
+              if (cardDescriptions.length > 0) {
+                textParts.push(`[Khách gửi kèm thẻ sản phẩm/liên kết: "${cardDescriptions.join(' | ')}"]`);
               }
+              if (rawText) {
+                textParts.push(rawText);
+              }
+              const combinedText = textParts.join('\n');
 
               logger.info('Processing incoming Facebook message with AI', {
                 senderId,
-                hasText: !!text,
-                imageCount: imageUrls.length
+                hasText: !!combinedText,
+                imageCount: imageUrls.length,
+                hasAdReferral: !!referral,
+                cardCount: cardDescriptions.length,
               });
 
-              // Đưa vào bộ đệm gom tin nhắn 5 giây (Debounce buffer)
-              enqueueFacebookMessage(senderId, text, imageUrls);
+              // Đưa vào bộ đệm gom tin nhắn 5 giây (Debounce buffer) kèm ngữ cảnh quảng cáo nếu có
+              enqueueFacebookMessage(senderId, combinedText, imageUrls, false, referral);
             } else if (event.postback && senderId) {
               const payload = event.postback.title || event.postback.payload || 'Bắt đầu';
-              // Postback xử lý tức thì (immediate = true)
-              enqueueFacebookMessage(senderId, payload, [], true);
+              // Postback xử lý tức thì (immediate = true) kèm ngữ cảnh quảng cáo nếu có
+              enqueueFacebookMessage(senderId, payload, [], true, referral);
+            } else if (referral && senderId) {
+              // Sự kiện mở khung chat từ Click-to-Messenger Ad (chưa gửi câu hỏi) -> lưu sẵn ngữ cảnh Ad chờ câu đầu tiên của khách
+              rememberFacebookAdReferral(senderId, referral);
             }
           }
         }

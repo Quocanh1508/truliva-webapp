@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Hướng dẫn lắp ESP32 vào máy lọc nước Truliva</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #f3f5f8;
+         font-family: "Segoe UI", Arial, sans-serif; color: #1c2433; }
+  .scene { position: absolute; inset: 0; }
+  .abs { position: absolute; }
+  .pill { position: absolute; left: 120px; top: 52px; padding: 6px 18px; border-radius: 999px;
+          background: #0b6fb8; color: #fff; font-size: 26px; font-weight: 700; letter-spacing: 2px; }
+  .head { position: absolute; left: 120px; top: 100px; font-size: 56px; font-weight: 700; }
+  .cap { position: absolute; left: 120px; right: 120px; top: 950px; height: 92px; border-radius: 18px;
+         background: #1c2433; }
+  .capt { position: absolute; inset: 0; line-height: 92px; white-space: nowrap;
+          color: #fff; font-size: 36px; font-weight: 600; text-align: center; padding: 0 30px; }
+  .capt b { color: #ffc24a; }
+  .card { position: absolute; background: #fff; border-radius: 22px; box-shadow: 0 6px 24px rgba(20,30,50,.08); }
+  .note { position: absolute; border-radius: 18px; padding: 22px 26px; font-size: 30px; font-weight: 600; line-height: 1.35; }
+  .warn { background: #fde8e8; color: #a11d1d; border: 3px solid #e5484d; }
+  .tip  { background: #fff4dc; color: #7a4b00; border: 3px solid #f0a020; }
+  .ok   { background: #e5f6ec; color: #17663a; border: 3px solid #2fa35f; }
+  .mono { font-family: Consolas, "Courier New", monospace; }
+  svg text { font-family: "Segoe UI", Arial, sans-serif; }
+  #bar { position: absolute; left: 0; top: 1072px; height: 8px; background: #0b6fb8; }
+</style>
+</head>
+<body>
+
+<!-- ===== S0: Mở đầu 0–7 ===== -->
+<div class="scene" data-s="0,7">
+  <svg class="abs" style="left:0;top:0" width="1920" height="1080">
+    <!-- máy lọc nước đơn giản -->
+    <g data-fade="0.3">
+      <rect x="1290" y="250" width="380" height="600" rx="30" fill="#fff" stroke="#c7cdd6" stroke-width="4"/>
+      <rect x="1340" y="310" width="280" height="150" rx="14" fill="#14202e"/>
+      <text x="1480" y="405" font-size="64" font-weight="700" fill="#4be08a" text-anchor="middle">35</text>
+      <text x="1480" y="440" font-size="22" fill="#8fa3b8" text-anchor="middle">TDS ppm</text>
+      <rect x="1340" y="500" width="80" height="300" rx="14" fill="#dbe7f3"/>
+      <rect x="1440" y="500" width="80" height="300" rx="14" fill="#dbe7f3"/>
+      <rect x="1540" y="500" width="80" height="300" rx="14" fill="#dbe7f3"/>
+    </g>
+    <g data-fade="1.2">
+      <rect x="1060" y="560" width="200" height="150" rx="12" fill="#1f3a5f"/>
+      <rect x="1110" y="585" width="100" height="70" rx="4" fill="#c9ced6"/>
+      <text x="1160" y="628" font-size="22" font-weight="700" fill="#1f3a5f" text-anchor="middle">ESP32</text>
+      <path d="M1260 630 C1290 630 1290 400 1340 400" stroke="#f0a020" stroke-width="6" fill="none"/>
+    </g>
+  </svg>
+  <div class="abs" style="left:120px;top:300px;width:1000px" data-in="0.2">
+    <div style="font-size:30px;font-weight:700;color:#0b6fb8;letter-spacing:3px">HƯỚNG DẪN KỸ THUẬT VIÊN</div>
+    <div style="font-size:78px;font-weight:800;line-height:1.1;margin-top:16px">Lắp chip ESP32 vào<br>máy lọc nước Truliva</div>
+  </div>
+  <div class="abs" style="left:120px;top:600px;font-size:34px;color:#4a5568" data-in="1.4">Áp dụng: máy <b>3 lõi</b>, bo <b>QY-KRL5018-P</b></div>
+  <div class="abs" style="left:120px;top:660px;width:880px;font-size:34px;color:#4a5568" data-in="2">6 bước: chuẩn bị → nạp firmware → cắt DATA → đấu nối → cấu hình → kiểm tra</div>
+</div>
+
+<!-- ===== S1: Chuẩn bị 7–19 ===== -->
+<div class="scene" data-s="7,19">
+  <div class="pill">BƯỚC 1/6</div>
+  <div class="head">Chuẩn bị dụng cụ</div>
+  <div class="card" style="left:150px;top:290px;width:300px;height:420px" data-in="7.8">
+    <svg width="300" height="230" viewBox="0 0 200 150"><rect x="30" y="25" width="140" height="100" rx="8" fill="#1f3a5f"/>
+      <rect x="70" y="38" width="60" height="48" rx="3" fill="#c9ced6"/><text x="100" y="67" font-size="12" font-weight="700" fill="#1f3a5f" text-anchor="middle">ESP32</text>
+      <rect x="16" y="62" width="18" height="26" rx="2" fill="#9aa3ad"/>
+      <g fill="#d4af37"><rect x="40" y="18" width="6" height="8"/><rect x="56" y="18" width="6" height="8"/><rect x="72" y="18" width="6" height="8"/><rect x="88" y="18" width="6" height="8"/><rect x="104" y="18" width="6" height="8"/><rect x="120" y="18" width="6" height="8"/><rect x="136" y="18" width="6" height="8"/><rect x="152" y="18" width="6" height="8"/>
+      <rect x="40" y="124" width="6" height="8"/><rect x="56" y="124" width="6" height="8"/><rect x="72" y="124" width="6" height="8"/><rect x="88" y="124" width="6" height="8"/><rect x="104" y="124" width="6" height="8"/><rect x="120" y="124" width="6" height="8"/><rect x="136" y="124" width="6" height="8"/><rect x="152" y="124" width="6" height="8"/></g></svg>
+    <div style="text-align:center;font-size:32px;font-weight:700">Board ESP32</div>
+    <div style="text-align:center;font-size:24px;color:#5a6577;margin-top:8px">1 chiếc / máy</div>
+  </div>
+  <div class="card" style="left:480px;top:290px;width:300px;height:420px" data-in="8.8">
+    <svg width="300" height="230" viewBox="0 0 200 150">
+      <g><line x1="20" y1="55" x2="180" y2="55" stroke="#8a929c" stroke-width="4"/><rect x="65" y="40" width="70" height="30" rx="14" fill="#e8d2a6"/>
+      <rect x="80" y="40" width="7" height="30" fill="#7a4b2a"/><rect x="94" y="40" width="7" height="30" fill="#1c2433"/><rect x="108" y="40" width="7" height="30" fill="#e5484d"/></g>
+      <g><line x1="20" y1="105" x2="180" y2="105" stroke="#8a929c" stroke-width="4"/><rect x="65" y="90" width="70" height="30" rx="14" fill="#e8d2a6"/>
+      <rect x="80" y="90" width="7" height="30" fill="#7a4b2a"/><rect x="94" y="90" width="7" height="30" fill="#1c2433"/><rect x="108" y="90" width="7" height="30" fill="#e5484d"/></g></svg>
+    <div style="text-align:center;font-size:32px;font-weight:700">2 điện trở 1 kΩ</div>
+    <div style="text-align:center;font-size:24px;color:#5a6577;margin-top:8px">mỗi dây DATA 1 cái</div>
+  </div>
+  <div class="card" style="left:810px;top:290px;width:300px;height:420px" data-in="9.8">
+    <svg width="300" height="230" viewBox="0 0 200 150"><rect x="30" y="40" width="60" height="70" rx="10" fill="#e6e9ee" stroke="#9aa3ad" stroke-width="3"/>
+      <rect x="45" y="25" width="8" height="18" fill="#9aa3ad"/><rect x="67" y="25" width="8" height="18" fill="#9aa3ad"/>
+      <path d="M90 80 C130 80 120 120 170 110" stroke="#1c2433" stroke-width="6" fill="none"/><rect x="160" y="100" width="22" height="18" rx="3" fill="#9aa3ad"/></svg>
+    <div style="text-align:center;font-size:32px;font-weight:700">Sạc + cáp USB</div>
+    <div style="text-align:center;font-size:24px;color:#5a6577;margin-top:8px">nguồn riêng cho ESP32</div>
+  </div>
+  <div class="card" style="left:1140px;top:290px;width:300px;height:420px" data-in="10.8">
+    <svg width="300" height="230" viewBox="0 0 200 150"><path d="M20 50 C80 20 120 90 180 55" stroke="#2b2f36" stroke-width="7" fill="none"/>
+      <path d="M20 80 C80 50 120 120 180 85" stroke="#f0a020" stroke-width="7" fill="none"/>
+      <rect x="70" y="110" width="60" height="22" rx="11" fill="#1c2433"/></svg>
+    <div style="text-align:center;font-size:32px;font-weight:700">Dây nối + băng keo</div>
+    <div style="text-align:center;font-size:24px;color:#5a6577;margin-top:8px">dây DATA và GND</div>
+  </div>
+  <div class="card" style="left:1470px;top:290px;width:300px;height:420px" data-in="11.8">
+    <svg width="300" height="230" viewBox="0 0 200 150"><rect x="40" y="25" width="120" height="80" rx="6" fill="#1c2433"/><rect x="48" y="33" width="104" height="64" fill="#0f1722"/>
+      <text x="56" y="55" font-size="10" fill="#4be08a" class="mono">$ pio run</text><path d="M25 110 H175 L165 125 H35 Z" fill="#c7cdd6"/></svg>
+    <div style="text-align:center;font-size:32px;font-weight:700">Laptop</div>
+    <div style="text-align:center;font-size:24px;color:#5a6577;margin-top:8px">để nạp firmware</div>
+  </div>
+  <div class="cap">
+    <div class="capt" data-in="7.6" data-out="13.5">Chuẩn bị đủ vật tư trước khi ra lắp tại nhà khách</div>
+    <div class="capt" data-in="13.5" data-out="19">Điện trở <b>1 kΩ</b> mắc nối tiếp để bảo vệ chân ESP32 và bo máy lọc</div>
+  </div>
+</div>
+
+<!-- ===== S2: Nạp firmware 19–33 ===== -->
+<div class="scene" data-s="19,33">
+  <div class="pill">BƯỚC 2/6</div>
+  <div class="head">Nạp firmware qua USB (lần đầu)</div>
+  <svg class="abs" style="left:0;top:0" width="1920" height="1080">
+    <rect x="160" y="260" width="720" height="440" rx="20" fill="#1c2433"/>
+    <rect x="185" y="285" width="670" height="390" rx="6" fill="#0f1722"/>
+    <path d="M110 710 H930 L895 760 H145 Z" fill="#c7cdd6"/>
+    <text x="215" y="340" font-size="32" fill="#4be08a" class="mono" data-type="21.8,24.2">$ pio run -t upload</text>
+    <text x="215" y="400" font-size="28" fill="#c9d4e0" class="mono" data-fade="24.6">Đang nạp firmware...</text>
+    <rect x="215" y="430" width="600" height="28" rx="14" fill="#26354a" data-fade="24.6"/>
+    <rect x="215" y="430" width="0" height="28" rx="14" fill="#4be08a" data-barw="24.8,29.2,600"/>
+    <text x="215" y="520" font-size="30" fill="#4be08a" class="mono" data-fade="29.4">✓ Nạp xong · firmware 1.2.0</text>
+    <path d="M930 600 C1080 600 1110 520 1250 520" stroke="#1c2433" stroke-width="10" fill="none" data-draw="20,21.4"/>
+    <g data-fade="19.3">
+      <rect x="1250" y="400" width="420" height="260" rx="18" fill="#1f3a5f"/>
+      <rect x="1235" y="495" width="30" height="50" rx="4" fill="#9aa3ad"/>
+      <rect x="1360" y="440" width="200" height="130" rx="6" fill="#c9ced6"/>
+      <text x="1460" y="518" font-size="38" font-weight="700" fill="#1f3a5f" text-anchor="middle">ESP32</text>
+      <circle cx="1620" cy="620" r="12" fill="#4be08a" data-fade="21.5"/>
+    </g>
+  </svg>
+  <div class="note ok" style="left:1250px;top:720px;width:540px" data-in="26">Chỉ nạp qua USB <b>một lần</b>. Các bản sau cập nhật từ xa (OTA).</div>
+  <div class="cap">
+    <div class="capt" data-in="19.5" data-out="26">Cắm ESP32 vào laptop bằng cáp USB, nạp firmware Truliva (<b>1.2.0</b> trở lên)</div>
+    <div class="capt" data-in="26" data-out="33">Nên nạp sẵn tại văn phòng, trước khi mang ra lắp máy</div>
+  </div>
+</div>
+
+<!-- ===== S3 + S4: Cắt DATA và đấu nối 33–76 ===== -->
+<div class="scene" data-s="33,76">
+  <div class="pill" data-in="33" data-out="48">BƯỚC 3/6</div>
+  <div class="head" data-in="33" data-out="48">Rút điện, cắt dây DATA</div>
+  <div class="pill" data-in="48">BƯỚC 4/6</div>
+  <div class="head" data-in="48">Đấu ESP32 vào giữa bo và màn hình</div>
+  <svg class="abs" style="left:0;top:0" width="1920" height="1080">
+    <!-- Bo chính -->
+    <rect x="120" y="250" width="360" height="270" rx="18" fill="#fff" stroke="#c7cdd6" stroke-width="4"/>
+    <text x="150" y="300" font-size="34" font-weight="700">Bo chính</text>
+    <rect x="150" y="330" width="200" height="160" rx="10" fill="#2f7d4f"/>
+    <rect x="180" y="360" width="70" height="50" rx="4" fill="#1c2433"/><rect x="270" y="370" width="50" height="30" rx="4" fill="#d9c27a"/>
+    <text x="455" y="338" font-size="24" font-weight="700" fill="#e5484d" text-anchor="end">5V</text>
+    <text x="455" y="408" font-size="24" font-weight="700" fill="#2b2f36" text-anchor="end">GND</text>
+    <text x="455" y="478" font-size="24" font-weight="700" fill="#c77800" text-anchor="end">DATA</text>
+    <!-- Màn hình -->
+    <rect x="1440" y="250" width="360" height="270" rx="18" fill="#fff" stroke="#c7cdd6" stroke-width="4"/>
+    <text x="1770" y="300" font-size="34" font-weight="700" text-anchor="end">Màn hình</text>
+    <rect x="1570" y="330" width="200" height="150" rx="10" fill="#14202e"/>
+    <text x="1670" y="420" font-size="56" font-weight="700" fill="#4be08a" text-anchor="middle">35</text>
+    <text x="1465" y="338" font-size="24" font-weight="700" fill="#e5484d">5V</text>
+    <text x="1465" y="408" font-size="24" font-weight="700" fill="#2b2f36">GND</text>
+    <text x="1465" y="478" font-size="24" font-weight="700" fill="#c77800">DATA</text>
+    <!-- dây 5V, GND giữ nguyên -->
+    <path d="M480 330 H1440" stroke="#e5484d" stroke-width="9"/>
+    <path d="M480 400 H1440" stroke="#2b2f36" stroke-width="9"/>
+    <!-- DATA nguyên vẹn rồi bị cắt -->
+    <path d="M480 470 H1440" stroke="#f0a020" stroke-width="22" stroke-opacity=".35" data-pulse="38,43"/>
+    <path d="M480 470 H1440" stroke="#f0a020" stroke-width="9" data-fade="33" data-hide="43"/>
+    <g data-fade="43" data-hide="52.5">
+      <path d="M480 470 H940" stroke="#f0a020" stroke-width="9"/>
+      <path d="M980 470 H1440" stroke="#f0a020" stroke-width="9"/>
+    </g>
+    <circle cx="960" cy="470" r="40" fill="#ffc24a" data-flash="42.9,43.6"/>
+    <!-- kéo -->
+    <g id="scissors" transform="translate(1250,700)" data-fade="41.2" data-hide="44.2">
+      <g id="bladeA"><path d="M0 0 L-70 -14 L-70 -2 Z" fill="#5a6577"/><circle cx="18" cy="-14" r="14" fill="none" stroke="#e5484d" stroke-width="6"/></g>
+      <g id="bladeB"><path d="M0 0 L-70 14 L-70 2 Z" fill="#5a6577"/><circle cx="18" cy="14" r="14" fill="none" stroke="#e5484d" stroke-width="6"/></g>
+    </g>
+    <!-- rút điện -->
+    <g data-fade="33.6" data-hide="38.2">
+      <rect x="800" y="600" width="320" height="200" rx="20" fill="#fde8e8" stroke="#e5484d" stroke-width="4"/>
+      <rect x="880" y="650" width="70" height="80" rx="10" fill="#5a6577"/><rect x="893" y="625" width="12" height="28" fill="#5a6577"/><rect x="925" y="625" width="12" height="28" fill="#5a6577"/>
+      <path d="M915 730 V780" stroke="#5a6577" stroke-width="8"/>
+      <path d="M1000 640 L1080 740 M1080 640 L1000 740" stroke="#e5484d" stroke-width="12" stroke-linecap="round"/>
+    </g>
+    <g data-fade="44" data-hide="48.2" font-size="26" font-weight="700" fill="#17663a">
+      <text x="1180" y="318">✓ giữ nguyên</text><text x="1180" y="388">✓ giữ nguyên</text>
+    </g>
+    <!-- Bước 4: ESP32 -->
+    <g data-fade="49.4">
+      <rect x="820" y="580" width="280" height="220" rx="14" fill="#1f3a5f"/>
+      <rect x="900" y="660" width="120" height="70" rx="4" fill="#c9ced6"/>
+      <text x="960" y="705" font-size="28" font-weight="700" fill="#1f3a5f" text-anchor="middle">ESP32</text>
+      <text x="836" y="632" font-size="22" font-weight="700" fill="#fff">GPIO27</text>
+      <text x="836" y="656" font-size="20" fill="#ffc24a">RX</text>
+      <text x="1084" y="632" font-size="22" font-weight="700" fill="#fff" text-anchor="end">GPIO26</text>
+      <text x="1084" y="656" font-size="20" fill="#ffc24a" text-anchor="end">TX</text>
+      <text x="960" y="612" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">GND</text>
+      <text x="960" y="785" font-size="20" fill="#c9d4e0" text-anchor="middle">USB</text>
+      <circle cx="820" cy="640" r="8" fill="#d4af37"/><circle cx="1100" cy="640" r="8" fill="#d4af37"/>
+      <circle cx="960" cy="580" r="8" fill="#d4af37"/>
+    </g>
+    <path id="dataIn" d="M480 470 H600 V640 H690 l10 -14 l16 28 l16 -28 l16 28 l16 -28 l16 28 l16 -28 l10 14 H820"
+          stroke="#f0a020" stroke-width="9" fill="none" stroke-linejoin="round" data-draw="52.5,56"/>
+    <text x="748" y="604" font-size="26" font-weight="700" fill="#c77800" text-anchor="middle" data-fade="55.5">1 kΩ</text>
+    <path id="dataOut" d="M1100 640 H1114 l10 -14 l16 28 l16 -28 l16 28 l16 -28 l16 28 l16 -28 l10 14 H1320 V470 H1440"
+          stroke="#f0a020" stroke-width="9" fill="none" stroke-linejoin="round" data-draw="58.2,61.8"/>
+    <text x="1172" y="604" font-size="26" font-weight="700" fill="#c77800" text-anchor="middle" data-fade="60">1 kΩ</text>
+    <path d="M960 400 V580" stroke="#2b2f36" stroke-width="9" data-draw="63.4,65.4"/>
+    <circle cx="960" cy="400" r="13" fill="#2b2f36" data-fade="63.2"/>
+    <path d="M960 800 V860" stroke="#1c2433" stroke-width="10" data-draw="67.3,68"/>
+    <g data-fade="67.8">
+      <rect x="880" y="858" width="160" height="62" rx="12" fill="#e6e9ee" stroke="#9aa3ad" stroke-width="3"/>
+      <text x="960" y="899" font-size="26" font-weight="700" text-anchor="middle">Sạc USB</text>
+    </g>
+    <g id="dots" data-fade="71.2"></g>
+  </svg>
+  <div class="note tip" style="left:120px;top:620px;width:380px" data-in="56.5">Mỗi dây DATA đi qua <b>1 điện trở 1 kΩ</b></div>
+  <div class="note warn" style="left:1380px;top:600px;width:420px" data-in="71">⚠ Không lấy nguồn 5V của máy lọc cấp vào chân 3V3 hoặc GPIO của ESP32</div>
+  <div class="cap">
+    <div class="capt" data-in="33.5" data-out="38">Rút phích điện máy lọc trước khi thao tác</div>
+    <div class="capt" data-in="38" data-out="43">Tìm dây <b>DATA</b> nối từ bo chính lên màn hình</div>
+    <div class="capt" data-in="43" data-out="48">Chỉ cắt dây DATA. <b>Giữ nguyên dây 5V và GND</b></div>
+    <div class="capt" data-in="48.5" data-out="52.5">Đặt ESP32 vào đúng chỗ dây DATA vừa cắt</div>
+    <div class="capt" data-in="52.5" data-out="58">DATA từ bo chính → điện trở 1 kΩ → <b>GPIO27 (RX)</b></div>
+    <div class="capt" data-in="58" data-out="63">GPIO26 <b>(TX)</b> → điện trở 1 kΩ → DATA màn hình</div>
+    <div class="capt" data-in="63" data-out="67">Nối <b>GND</b> của ESP32 chung với GND của bo chính và màn hình</div>
+    <div class="capt" data-in="67" data-out="71">Cấp nguồn cho ESP32 bằng <b>sạc USB riêng</b></div>
+    <div class="capt" data-in="71" data-out="76">Dữ liệu đi: bo chính → ESP32 → màn hình. Bọc kín mối nối</div>
+  </div>
+</div>
+
+<!-- ===== S5: Cấu hình WiFi 76–100 ===== -->
+<div class="scene" data-s="76,100">
+  <div class="pill">BƯỚC 5/6</div>
+  <div class="head">Cấu hình WiFi và MQTT</div>
+  <svg class="abs" style="left:0;top:0" width="1920" height="1080">
+    <rect x="200" y="330" width="560" height="380" rx="22" fill="#1f3a5f"/>
+    <rect x="360" y="380" width="240" height="150" rx="6" fill="#c9ced6"/>
+    <text x="480" y="468" font-size="40" font-weight="700" fill="#1f3a5f" text-anchor="middle">ESP32</text>
+    <circle cx="300" cy="620" r="24" fill="#5a6577"/><text x="300" y="680" font-size="22" fill="#c9d4e0" text-anchor="middle">EN</text>
+    <circle cx="660" cy="620" r="26" fill="#e6e9ee"/><text x="660" y="700" font-size="24" font-weight="700" fill="#ffc24a" text-anchor="middle">BOOT</text>
+    <circle cx="660" cy="620" r="46" fill="none" stroke="#ffc24a" stroke-width="8" transform="rotate(-90 660 620)" data-ring="77,80"/>
+    <text id="countdown" x="480" y="800" font-size="44" font-weight="800" fill="#0b6fb8" text-anchor="middle"></text>
+    <g data-fade="80.3" fill="none" stroke="#0b6fb8" stroke-width="8" stroke-linecap="round">
+      <path d="M800 400 a60 60 0 0 1 0 120"/><path d="M830 370 a95 95 0 0 1 0 180"/><path d="M860 340 a130 130 0 0 1 0 240"/>
+    </g>
+  </svg>
+  <!-- điện thoại -->
+  <div class="abs" style="left:1150px;top:200px;width:400px;height:730px;border-radius:56px;background:#1c2433" data-in="80.6"></div>
+  <div class="abs" style="left:1172px;top:222px;width:356px;height:686px;border-radius:40px;background:#fff;overflow:hidden" data-in="80.6">
+    <div class="abs" style="inset:0;padding:40px 24px" data-in="81" data-out="86.2">
+      <div style="font-size:32px;font-weight:700;margin-bottom:20px">Wi-Fi</div>
+      <div style="font-size:26px;padding:16px;border-radius:12px;background:#e3f0fa;color:#0b6fb8;font-weight:700">📶 Truliva_A1B2C3</div>
+      <div style="font-size:26px;padding:16px;color:#5a6577">📶 WiFi nhà khách</div>
+      <div style="font-size:26px;padding:16px;color:#5a6577">📶 Mạng khác…</div>
+      <div class="card" style="left:20px;right:20px;top:330px;padding:22px;border:2px solid #c7cdd6" data-in="82.3">
+        <div style="font-size:24px;color:#5a6577">Mật khẩu</div>
+        <div class="mono" style="font-size:32px;border-bottom:3px solid #0b6fb8;height:46px" data-type="82.8,84.4">12345678</div>
+        <div style="margin-top:20px;font-size:26px;font-weight:700;color:#17663a" data-in="85">✓ Đã kết nối</div>
+      </div>
+    </div>
+    <div class="abs" style="inset:0;padding:36px 22px" data-in="86.2">
+      <div class="mono" style="font-size:26px;background:#eef1f5;border-radius:12px;padding:12px 16px;height:56px" data-type="86.8,88.4">192.168.4.1</div>
+      <div data-in="88.8">
+        <div style="font-size:30px;font-weight:700;margin:24px 0 10px">Cấu hình Truliva</div>
+        <div style="font-size:22px;color:#5a6577;margin-top:12px">Tên WiFi nhà</div>
+        <div class="mono" style="font-size:26px;border-bottom:2px solid #c7cdd6;height:40px" data-type="90.6,91.8">WiFi_Nha_Khach</div>
+        <div style="font-size:22px;color:#5a6577;margin-top:12px">Mật khẩu WiFi</div>
+        <div class="mono" style="font-size:26px;border-bottom:2px solid #c7cdd6;height:40px" data-type="91.9,92.8">••••••••</div>
+        <div style="font-size:22px;color:#0b6fb8;font-weight:700;margin-top:12px">Client ID = serial máy</div>
+        <div class="mono" style="font-size:26px;border-bottom:3px solid #0b6fb8;height:40px" data-type="93,94.4">TRU-xxxxxx</div>
+        <div style="font-size:22px;color:#5a6577;margin-top:12px">Mật khẩu MQTT</div>
+        <div class="mono" style="font-size:26px;border-bottom:2px solid #c7cdd6;height:40px" data-type="94.6,95.4">••••••</div>
+        <div id="saveBtn" style="margin-top:24px;font-size:28px;font-weight:700;color:#fff;background:#0b6fb8;border-radius:14px;padding:12px;text-align:center">Lưu</div>
+        <div style="margin-top:14px;font-size:22px;color:#17663a;font-weight:700;text-align:center" data-in="97">Đang khởi động lại…</div>
+      </div>
+    </div>
+  </div>
+  <div class="cap">
+    <div class="capt" data-in="76.5" data-out="81">Cắm điện lại. Giữ nút <b>BOOT</b> trên ESP32 khoảng <b>3 giây</b></div>
+    <div class="capt" data-in="81" data-out="86.2">Điện thoại kết nối WiFi <b>Truliva_xxxxxx</b>, mật khẩu <b>12345678</b></div>
+    <div class="capt" data-in="86.2" data-out="90.4">Mở trình duyệt, vào địa chỉ <b>192.168.4.1</b></div>
+    <div class="capt" data-in="90.4" data-out="95.6">Nhập WiFi nhà khách, <b>Client ID = số serial máy</b>, mật khẩu MQTT do quản trị cấp</div>
+    <div class="capt" data-in="95.6" data-out="100">Bấm <b>Lưu</b>. ESP32 tự khởi động lại và kết nối về server</div>
+  </div>
+</div>
+
+<!-- ===== S6: Kiểm tra 100–113 ===== -->
+<div class="scene" data-s="100,113">
+  <div class="pill">BƯỚC 6/6</div>
+  <div class="head">Kiểm tra sau khi lắp</div>
+  <div class="card" style="left:120px;top:260px;width:980px;height:120px;display:flex;align-items:center;font-size:32px;font-weight:600;padding-left:120px" data-in="100.6">Màn hình máy lọc vẫn hiện TDS và vạch lõi bình thường
+    <div class="abs" style="left:30px;top:30px;width:60px;height:60px;border-radius:50%;background:#2fa35f;color:#fff;font-size:40px;text-align:center;line-height:60px" data-in="101.6">✓</div></div>
+  <div class="card" style="left:120px;top:410px;width:980px;height:120px;display:flex;align-items:center;font-size:32px;font-weight:600;padding-left:120px" data-in="103">Trên webapp, mục IoT Monitor thấy máy <span style="color:#17663a;margin-left:10px">● Online</span>
+    <div class="abs" style="left:30px;top:30px;width:60px;height:60px;border-radius:50%;background:#2fa35f;color:#fff;font-size:40px;text-align:center;line-height:60px" data-in="104">✓</div></div>
+  <div class="card" style="left:120px;top:560px;width:980px;height:120px;display:flex;align-items:center;font-size:32px;font-weight:600;padding-left:120px" data-in="105.4"><span>Dữ liệu có <span class="mono">uart_ok = true</span>, TDS khớp màn hình</span>
+    <div class="abs" style="left:30px;top:30px;width:60px;height:60px;border-radius:50%;background:#2fa35f;color:#fff;font-size:40px;text-align:center;line-height:60px" data-in="106.4">✓</div></div>
+  <div class="card" style="left:1180px;top:260px;width:620px;height:420px;padding:30px" data-in="102.6">
+    <div style="font-size:30px;font-weight:700;color:#0b6fb8">IoT Monitor</div>
+    <div style="font-size:28px;margin-top:22px" class="mono">TRU-xxxxxx <span style="color:#17663a">● Online</span></div>
+    <div style="font-size:28px;margin-top:18px">TDS: <b>35</b> ppm</div>
+    <div style="font-size:28px;margin-top:18px">PPC ▮▮▮▮ &nbsp; RO ▮▮▮ &nbsp; CTO ▮▮</div>
+    <div style="font-size:28px;margin-top:18px" class="mono">uart_ok: <span style="color:#17663a;font-weight:700">true</span></div>
+  </div>
+  <div class="note tip" style="left:120px;top:720px;width:1680px" data-in="108.2">Nếu <span class="mono">uart_ok = false</span>: ESP32 chưa nhận dữ liệu từ bo chính. Kiểm tra dây vào <b>GPIO27 (RX)</b>, điện trở và dây <b>GND</b></div>
+  <div class="cap">
+    <div class="capt" data-in="100.5" data-out="108">Kiểm tra cả trên máy lọc lẫn trên hệ thống</div>
+    <div class="capt" data-in="108" data-out="113">Máy chưa Online? Kiểm tra lại WiFi, Client ID và mật khẩu MQTT</div>
+  </div>
+</div>
+
+<!-- ===== S7: Lưu ý 113–120 ===== -->
+<div class="scene" data-s="113,120.5">
+  <div class="head" style="top:90px">Lưu ý</div>
+  <div class="note warn" style="left:120px;top:240px;width:1680px" data-in="113.4">Chỉ áp dụng cho máy <b>3 lõi (bo QY-KRL5018-P)</b>. Chưa lắp kiểu này cho máy 2 lõi <b>UR61096H</b>.</div>
+  <div class="note tip" style="left:120px;top:400px;width:1680px" data-in="114.4">Khi ESP32 khởi động lại, màn hình máy lọc tạm mất hiển thị cho tới khi chip chạy xong.</div>
+  <div class="note ok" style="left:120px;top:560px;width:1680px" data-in="115.4">Ghi lại số serial đã nhập làm Client ID để đối chiếu trên IoT Monitor.</div>
+  <div class="abs" style="left:0;right:0;top:800px;text-align:center;font-size:64px;font-weight:800;color:#0b6fb8" data-in="116.6">TRULIVA</div>
+</div>
+
+<div id="bar"></div>
+
+<script>
+const D = 120;
+window.DURATION = D;
+const clamp = x => Math.max(0, Math.min(1, x));
+const ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+const P = (t, a, b) => ease(clamp((t - a) / (b - a)));
+const nums = s => s.split(',').map(Number);
+const $$ = s => [...document.querySelectorAll(s)];
+
+// lengths for stroke drawing and moving dots
+$$('[data-draw]').forEach(el => { const L = el.getTotalLength(); el.dataset.len = L; el.style.strokeDasharray = L; });
+const flowPaths = ['dataIn', 'dataOut'].map(id => document.getElementById(id));
+const dotsG = document.getElementById('dots');
+const dots = [];
+flowPaths.forEach(p => { for (let i = 0; i < 5; i++) {
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('r', 10); c.setAttribute('fill', '#0b6fb8'); dotsG.appendChild(c); dots.push({ c, p, k: i / 5 });
+} });
+$$('[data-type]').forEach(el => { el.dataset.full = el.textContent; el.textContent = ''; });
+const ring = document.querySelector('[data-ring]');
+const RL = 2 * Math.PI * 46; ring.style.strokeDasharray = RL;
+
+window.render = function (t) {
+  $$('[data-s]').forEach(el => { const [a, b] = nums(el.dataset.s);
+    const o = Math.min(P(t, a, a + .5), 1 - P(t, b - .5, b)); el.style.opacity = o; el.style.visibility = o > 0 ? 'visible' : 'hidden'; });
+  $$('[data-in]').forEach(el => { const a = +el.dataset.in, b = el.dataset.out ? +el.dataset.out : 1e9;
+    const p = P(t, a, a + .5); el.style.opacity = Math.min(p, 1 - P(t, b - .4, b));
+    el.style.transform = `translateY(${(1 - p) * 24}px)`; });
+  $$('[data-fade]').forEach(el => { const a = +el.dataset.fade, b = el.dataset.hide ? +el.dataset.hide : 1e9;
+    el.style.opacity = Math.min(P(t, a, a + .5), 1 - P(t, b - .3, b)); });
+  $$('[data-draw]').forEach(el => { const [a, b] = nums(el.dataset.draw);
+    el.style.strokeDashoffset = el.dataset.len * (1 - clamp((t - a) / (b - a))); el.style.opacity = t >= a ? 1 : 0; });
+  $$('[data-type]').forEach(el => { const [a, b] = nums(el.dataset.type); const f = el.dataset.full;
+    el.textContent = f.slice(0, Math.round(f.length * clamp((t - a) / (b - a)))); });
+  $$('[data-barw]').forEach(el => { const [a, b, w] = nums(el.dataset.barw); el.setAttribute('width', w * clamp((t - a) / (b - a))); });
+  $$('[data-pulse]').forEach(el => { const [a, b] = nums(el.dataset.pulse);
+    el.style.opacity = t > a && t < b ? .5 + .5 * Math.sin((t - a) * 6) : 0; });
+  $$('[data-flash]').forEach(el => { const [a, b] = nums(el.dataset.flash);
+    const p = clamp((t - a) / (b - a)); el.style.opacity = t > a && t < b ? 1 - p : 0; el.setAttribute('r', 20 + 40 * p); });
+
+  // kéo: bay tới chỗ cắt rồi khép lưỡi
+  const m = P(t, 41.3, 42.7), x = 1250 + (985 - 1250) * m, y = 700 + (470 - 700) * m;
+  document.getElementById('scissors').setAttribute('transform', `translate(${x},${y})`);
+  const snip = t > 42.7 && t < 43.3 ? Math.sin((t - 42.7) / .6 * Math.PI) * 10 : 0;
+  document.getElementById('bladeA').setAttribute('transform', `rotate(${snip})`);
+  document.getElementById('bladeB').setAttribute('transform', `rotate(${-snip})`);
+
+  // giữ BOOT 3 giây
+  ring.style.strokeDashoffset = RL * (1 - clamp((t - 77) / 3));
+  ring.style.opacity = t > 76.8 ? 1 : 0;
+  document.getElementById('countdown').textContent =
+    t < 77 ? '' : t < 78 ? 'Giữ… 3' : t < 79 ? 'Giữ… 2' : t < 80 ? 'Giữ… 1' : '✓ Đã vào chế độ cấu hình';
+  const btn = document.getElementById('saveBtn');
+  btn.style.background = t > 96.2 && t < 96.8 ? '#084e82' : '#0b6fb8';
+
+  // chấm dữ liệu chạy dọc dây DATA
+  dots.forEach(d => { const L = d.p.getTotalLength(); const pt = d.p.getPointAtLength(L * ((t * .35 + d.k) % 1));
+    d.c.setAttribute('cx', pt.x); d.c.setAttribute('cy', pt.y); });
+
+  document.getElementById('bar').style.width = (1920 * t / D) + 'px';
+};
+window.render(0);
+document.fonts.ready.then(() => { window.ready = true; });
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ function cleanShortDesc(raw: string | null | undefined, maxLen = 180): string {
  * Tra cứu đồng bộ ShopProduct (Website/Shop giá ưu đãi) + Product (POS/Linh kiện) + ProductCombo.
  */
 export async function lookupCatalog(
-  params: { models: string[]; syncCatalog: boolean },
+  params: { models: string[]; syncCatalog: boolean; includeAlternatives?: boolean },
   deps?: { prisma?: typeof defaultPrisma }
 ): Promise<CatalogLookupOutput> {
   if (!params.syncCatalog) {
@@ -32,6 +32,15 @@ export async function lookupCatalog(
 
   const prismaClient = deps?.prisma || defaultPrisma;
   const models = Array.from(new Set((params.models || []).filter((m) => m.length >= 3)));
+  const shopSelect = {
+    name: true,
+    sku: true,
+    category: true,
+    price: true,
+    originalPrice: true,
+    warrantyMonths: true,
+    shortDesc: true,
+  };
 
   // 1. Ưu tiên đọc bảng ShopProduct (chứa giá ưu đãi hiện tại từ Website/Shop, giá niêm yết gốc & chính sách)
   let shopProducts: any[] = [];
@@ -46,18 +55,30 @@ export async function lookupCatalog(
           isActive: true,
           OR: orConds,
         },
-        select: {
-          name: true,
-          sku: true,
-          category: true,
-          price: true,
-          originalPrice: true,
-          warrantyMonths: true,
-          shortDesc: true,
-        },
+        select: shopSelect,
         orderBy: { sortOrder: 'asc' },
         take: 20,
       });
+
+      if (params.includeAlternatives) {
+        const altMachines = await prismaClient.shopProduct.findMany({
+          where: {
+            isActive: true,
+            OR: [{ category: 'MAY_LOC_NUOC' }, { name: { startsWith: 'Máy' } }],
+          },
+          select: shopSelect,
+          orderBy: { sortOrder: 'asc' },
+          take: 10,
+        });
+        const seenSkus = new Set(shopProducts.map((p) => String(p?.sku || '')));
+        for (const alt of altMachines) {
+          const skuKey = String(alt?.sku || '');
+          if (!seenSkus.has(skuKey)) {
+            seenSkus.add(skuKey);
+            shopProducts.push(alt);
+          }
+        }
+      }
     } else {
       shopProducts = await prismaClient.shopProduct.findMany({
         where: {
@@ -67,15 +88,7 @@ export async function lookupCatalog(
             { name: { startsWith: 'Máy' } },
           ],
         },
-        select: {
-          name: true,
-          sku: true,
-          category: true,
-          price: true,
-          originalPrice: true,
-          warrantyMonths: true,
-          shortDesc: true,
-        },
+        select: shopSelect,
         orderBy: { sortOrder: 'asc' },
         take: 10,
       });

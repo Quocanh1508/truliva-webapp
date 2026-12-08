@@ -250,4 +250,94 @@ test('Step 2.4: lookupCatalog includes both Product and ProductCombo, and prompt
   });
   assert.ok(instr.includes('TUYỆT ĐỐI KHÔNG chào lại'));
   assert.ok(instr.includes(OFFICIAL_TRULIVA_HOTLINE));
+  assert.ok(instr.includes('PHONG THÁI & KỸ NĂNG ĐỐI THOẠI CỦA CHUYÊN VIÊN SALES THỰC THỤ'));
+});
+
+test('Step 2.5: Sales playbook handles post-quote hesitation ("Chị cảm ơn em") by loading alternative models without breaking pure greetings', async () => {
+  // Chưa có model nào trong phiên -> cảm ơn thuần túy vẫn là GREETING_CHITCHAT
+  const pureThanks = routeIntent({ text: 'Chị cảm ơn em', imageCount: 0, activeModels: [] });
+  assert.equal(pureThanks.intent, 'GREETING_CHITCHAT');
+
+  // Đã xem mẫu cao cấp (UR61096H) -> cả có dấu "Chị cảm ơn em" lẫn không dấu "Chi cam on em" đều kích hoạt gợi ý mẫu tiết kiệm
+  const postQuoteThanks = routeIntent({
+    text: 'Chị cảm ơn em',
+    imageCount: 0,
+    activeModels: ['UR61096H'],
+  });
+  assert.notEqual(postQuoteThanks.intent, 'GREETING_CHITCHAT');
+  assert.equal(postQuoteThanks.isHesitationAfterQuote, true);
+  assert.equal(postQuoteThanks.includeAlternatives, true);
+  assert.ok(postQuoteThanks.toolsToRun.includes('lookup_catalog'));
+
+  const postQuoteThanksNoAccent = routeIntent({
+    text: 'Chi cam on em',
+    imageCount: 0,
+    activeModels: ['UR61096H'],
+  });
+  assert.notEqual(postQuoteThanksNoAccent.intent, 'GREETING_CHITCHAT');
+  assert.equal(postQuoteThanksNoAccent.isHesitationAfterQuote, true);
+  assert.equal(postQuoteThanksNoAccent.includeAlternatives, true);
+
+  // Các câu hỏi tắt thực tế trên Pancake ("bnhiu", "trừa ô điện") được nhận diện đúng
+  const slangPrice = routeIntent({ text: 'Con này bnhiu ạ', imageCount: 0, activeModels: ['W6412'] });
+  assert.notEqual(slangPrice.intent, 'GREETING_CHITCHAT');
+
+  const buildHouseQ = routeIntent({
+    text: 'Nhà đang xây có cần trừa ô điện ko',
+    imageCount: 0,
+    activeModels: [],
+  });
+  assert.notEqual(buildHouseQ.intent, 'GREETING_CHITCHAT');
+
+  // lookupCatalog với includeAlternatives=true trả về cả model đang hỏi lẫn các máy lọc nước khác để Down-sell chuẩn giá DB
+  const altCatalog = await lookupCatalog(
+    { models: ['UR61096H'], syncCatalog: true, includeAlternatives: true },
+    {
+      prisma: {
+        shopProduct: {
+          findMany: async (args: any) => {
+            const isSpecific = JSON.stringify(args?.where || '').includes('UR61096H');
+            if (isSpecific) {
+              return [
+                {
+                  name: 'Máy lọc nước nóng Truliva UR61096H',
+                  sku: 'UR61096H',
+                  category: 'MAY_LOC_NUOC',
+                  price: 16900000,
+                  originalPrice: 22900000,
+                  warrantyMonths: 12,
+                  shortDesc: 'Nóng trực tiếp 25-98 độ',
+                },
+              ];
+            }
+            return [
+              {
+                name: 'Máy lọc nước nóng Truliva UR61096H',
+                sku: 'UR61096H',
+                category: 'MAY_LOC_NUOC',
+                price: 16900000,
+                originalPrice: 22900000,
+                warrantyMonths: 12,
+                shortDesc: 'Nóng trực tiếp 25-98 độ',
+              },
+              {
+                name: 'Máy lọc nước Truliva UR3626',
+                sku: 'UR3626',
+                category: 'MAY_LOC_NUOC',
+                price: 6900000,
+                originalPrice: 12900000,
+                warrantyMonths: 12,
+                shortDesc: 'Âm tủ nhỏ gọn tiết kiệm',
+              },
+            ];
+          },
+        },
+        product: { findMany: async () => [] },
+        productCombo: { findMany: async () => [] },
+      } as any,
+    }
+  );
+  assert.equal(altCatalog.shopProductCount, 2);
+  assert.ok(altCatalog.catalogText.includes('UR61096H'));
+  assert.ok(altCatalog.catalogText.includes('UR3626'));
 });

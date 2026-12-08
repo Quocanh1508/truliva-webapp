@@ -1,6 +1,318 @@
 import axios from 'axios';
 import logger from '../utils/logger';
 import { runAgentTurn } from './agent/agentOrchestrator';
+import { extractModelCodes } from './agent/memoryManager';
+
+export interface FacebookAdReferralInput {
+  adId?: string;
+  ref?: string;
+  source?: string;
+  adTitle?: string;
+  postId?: string;
+  photoUrl?: string;
+  videoUrl?: string;
+  productId?: string;
+}
+
+interface StoredAdContext {
+  adId?: string;
+  postId?: string;
+  rawAdTitle?: string;
+  summaryText: string;
+  photoUrl?: string;
+  savedAt: number;
+  consumed: boolean;
+}
+
+const AD_CONTEXT_TTL_MS = 2 * 60 * 60 * 1000; // 2 giờ
+const POST_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
+const BOT_ECHO_TRACK_TTL_MS = 45 * 1000; // 45 giây để nhận diện is_echo của chính AI Bot
+const DEFAULT_HUMAN_HANDOVER_MS =
+  Math.max(1, Number(process.env.FB_HUMAN_HANDOVER_HOURS || 12)) * 60 * 60 * 1000;
+
+const senderAdContexts = new Map<string, StoredAdContext>();
+const postMessageCache = new Map<string, { text: string; cachedAt: number }>();
+const humanHandoverUntil = new Map<string, number>();
+const recentBotMessageIds = new Set<string>();
+const recentBotOutboundTexts = new Map<string, Array<{ normText: string; sentAt: number }>>();
+
+// Các mẫu tin chào tự động của Meta Ads / Welcome Greeting / Private Reply từ bình luận (KHÔNG phải nhân viên Sales gõ tay)
+const AUTOMATED_PAGE_ECHO_PATTERNS = [
+  /đã trả lời (?:một quảng cáo|tin nhắn chào mừng tự động)/i,
+  /replied to your automated welcome message/i,
+  /bạn đang tìm máy lọc nước cho gia đình\?\s*Nhắn cho shop nhé/i,
+  /Các dòng máy em gửi mình xem qua có ưng máy nào chưa ạ\?/i,
+  /Mình để lại số điện thoại em liên hệ tư vấn rõ hơn,\s*phù hợp tài chính và nhu cầu/i,
+  /^Truliva\s+xin\s+chào\s+anh\/chị[,!.\s]*$/i,
+  /Bạn đang phản hồi bình luận của người dùng|You are responding to a user comment/i,
+  /^Đã đặt giai đoạn của khách hàng tiềm năng/i,
+  /^Lead stage set to/i,
+];
+
+/**
+ * Bóc tách post_id / reel_id từ dòng thông báo phản hồi bình luận của Facebook/Pancake
+ * (ví dụ: "...Xem bình luận.(https://facebook.com/reel/4857794381119776/?comment_id=...)").
+ */
+export function extractCommentPostIdFromText(text: string): string | undefined {
+  if (!text) return undefined;
+  const reelOrVideo = text.match(/facebook\.com\/(?:reel|videos|posts)\/(\d{6,})/i);
+  if (reelOrVideo?.[1]) return reelOrVideo[1];
+  const pagePost = text.match(/facebook\.com\/(\d{6,})\/posts\/(\d{6,})/i);
+  if (pagePost?.[1] && pagePost?.[2]) return `${pagePost[1]}_${pagePost[2]}`;
+  const storyFbid = text.match(/story_fbid=(\d{6,})/i);
+  if (storyFbid?.[1]) return storyFbid[1];
+  return undefined;
+}
+
+function normalizeEchoText(text: string): string {
+  return (text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+export function isAutomatedPageTemplateEcho(text: string): boolean {
+  const clean = (text || '').trim();
+  if (!clean) return false;
+  return AUTOMATED_PAGE_ECHO_PATTERNS.some((re) => re.test(clean));
+}
+
+function recordBotOutboundPreSend(recipientId: string, messageText: string): void {
+  const normText = normalizeEchoText(messageText);
+  if (!normText) return;
+  const now = Date.now();
+  const list = (recentBotOutboundTexts.get(recipientId) || []).filter(
+    (item) => now - item.sentAt < BOT_ECHO_TRACK_TTL_MS
+  );
+  list.push({ normText, sentAt: now });
+  recentBotOutboundTexts.set(recipientId, list);
+}
+
+function recordBotOutboundMessageId(messageId?: string): void {
+  if (!messageId) return;
+  recentBotMessageIds.add(messageId);
+  setTimeout(() => {
+    recentBotMessageIds.delete(messageId);
+  }, BOT_ECHO_TRACK_TTL_MS).unref?.();
+}
+
+export function isOwnBotEcho(recipientId: string, mid?: string, text?: string): boolean {
+  if (mid && recentBotMessageIds.has(mid)) {
+    return true;
+  }
+  const normText = normalizeEchoText(text || '');
+  if (!normText) return false;
+  const now = Date.now();
+  const list = recentBotOutboundTexts.get(recipientId);
+  if (!list || list.length === 0) return false;
+  return list.some((item) => now - item.sentAt < BOT_ECHO_TRACK_TTL_MS && item.normText === normText);
+}
+
+/**
+ * Xử lý sự kiện is_echo từ Facebook Webhook:
+ * Nếu tin nhắn phát ra từ Fanpage KHÔNG phải do AI Bot gửi và KHÔNG phải tin chào tự động của Meta Ads,
+ * tức là chuyên viên Sales thật vừa nhảy vào chat -> Tự động hủy hàng đợi AI đang chờ và tạm nhường quyền cho Sales.
+ */
+export function handleFacebookPageEcho(params: {
+  recipientId: string;
+  mid?: string;
+  text?: string;
+  hasAttachments?: boolean;
+  pauseMs?: number;
+}): boolean {
+  const { recipientId, mid, text = '', hasAttachments = false, pauseMs = DEFAULT_HUMAN_HANDOVER_MS } = params;
+  if (!recipientId) return false;
+
+  // Bỏ qua echo rỗng không có cả chữ lẫn đính kèm
+  if (!text.trim() && !hasAttachments) return false;
+
+  // 1. Bỏ qua nếu đây là echo của chính AI Bot vừa gửi
+  if (isOwnBotEcho(recipientId, mid, text)) {
+    return false;
+  }
+
+  // 2. Bỏ qua nếu là câu chào tự động của Meta Ads / Welcome message / Private Reply từ bình luận
+  if (isAutomatedPageTemplateEcho(text)) {
+    // Nếu là dòng thông báo phản hồi bình luận có kèm link bài viết/Reels -> lưu sẵn postId để AI biết khách hỏi máy nào
+    const commentPostId = extractCommentPostIdFromText(text);
+    if (commentPostId) {
+      rememberFacebookAdReferral(recipientId, {
+        postId: commentPostId,
+        source: 'COMMENT_PRIVATE_REPLY',
+      });
+    }
+    return false;
+  }
+
+  // 3. Nhân viên Sales thật đã tham gia hội thoại -> Hủy buffer đang đếm ngược & tạm dừng AI cho khách này
+  const pending = pendingBuffers.get(recipientId);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingBuffers.delete(recipientId);
+  }
+
+  const until = Date.now() + pauseMs;
+  humanHandoverUntil.set(recipientId, until);
+  logger.info('Human sales reply detected on Fanpage; pausing AI bot for conversation', {
+    recipientId,
+    pauseMinutes: Math.round(pauseMs / 60000),
+  });
+  return true;
+}
+
+export function isPausedForHumanSales(senderId: string): boolean {
+  const until = humanHandoverUntil.get(senderId);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    humanHandoverUntil.delete(senderId);
+    return false;
+  }
+  return true;
+}
+
+export function clearFacebookBotRuntimeStateForTests(): void {
+  for (const item of pendingBuffers.values()) {
+    clearTimeout(item.timer);
+  }
+  pendingBuffers.clear();
+  senderAdContexts.clear();
+  postMessageCache.clear();
+  humanHandoverUntil.clear();
+  recentBotMessageIds.clear();
+  recentBotOutboundTexts.clear();
+}
+
+/**
+ * Trích xuất thông tin referral từ payload sự kiện Facebook Messenger (event.referral / message.referral / postback.referral)
+ */
+export function extractFacebookReferral(event: any): FacebookAdReferralInput | null {
+  const refObj = event?.message?.referral || event?.postback?.referral || event?.referral;
+  if (!refObj || typeof refObj !== 'object') return null;
+
+  const adsCtx = refObj.ads_context_data || {};
+  const adId = refObj.ad_id ? String(refObj.ad_id) : undefined;
+  const adTitle = adsCtx.ad_title ? String(adsCtx.ad_title).trim() : undefined;
+  const postId = adsCtx.post_id ? String(adsCtx.post_id).trim() : undefined;
+  const photoUrl = adsCtx.photo_url ? String(adsCtx.photo_url).trim() : undefined;
+  const videoUrl = adsCtx.video_url ? String(adsCtx.video_url).trim() : undefined;
+  const productId = adsCtx.product_id ? String(adsCtx.product_id).trim() : undefined;
+  const ref = refObj.ref ? String(refObj.ref).trim() : undefined;
+  const source = refObj.source ? String(refObj.source).trim() : undefined;
+
+  if (!adId && !adTitle && !postId && !ref && !productId) {
+    return null;
+  }
+
+  return { adId, ref, source, adTitle, postId, photoUrl, videoUrl, productId };
+}
+
+/**
+ * Tra cứu nội dung đầy đủ của bài viết / Reels qua Facebook Graph API (có cache 24h)
+ * (Reels thường lưu caption ở trường `description`, còn bài post thường lưu ở `message`).
+ */
+export async function fetchFacebookPostCaption(
+  postId: string | undefined,
+  existingTitle?: string,
+  httpGet: typeof axios.get = axios.get
+): Promise<string> {
+  if (!postId) return '';
+  if (existingTitle && extractModelCodes(existingTitle).length > 0) {
+    return '';
+  }
+
+  const now = Date.now();
+  const cached = postMessageCache.get(postId);
+  if (cached && now - cached.cachedAt < POST_CACHE_TTL_MS) {
+    return cached.text;
+  }
+
+  const token = getFbPageAccessToken();
+  if (!token) return '';
+
+  try {
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(postId)}?fields=message,description&access_token=${encodeURIComponent(token)}`;
+    const res = await httpGet(url, { timeout: 3000 });
+    const postMsg =
+      (typeof res.data?.message === 'string' && res.data.message.trim()) ||
+      (typeof res.data?.description === 'string' && res.data.description.trim()) ||
+      '';
+    postMessageCache.set(postId, { text: postMsg, cachedAt: now });
+    return postMsg;
+  } catch (err: any) {
+    logger.warn('Could not fetch full Facebook post/reel caption, falling back to referral metadata', {
+      postId,
+      error: err?.message,
+    });
+    return '';
+  }
+}
+
+/**
+ * Ghi nhận ngữ cảnh bài Quảng cáo cho senderId (dùng khi khách mới mở hộp chat từ Click-to-Messenger Ad hoặc gửi kèm referral).
+ */
+export function rememberFacebookAdReferral(senderId: string, referral: FacebookAdReferralInput | null): void {
+  if (!senderId || !referral) return;
+
+  const parts: string[] = [];
+  if (referral.adTitle) parts.push(referral.adTitle);
+  if (referral.ref) parts.push(`ref: ${referral.ref}`);
+  if (referral.productId) parts.push(`product_id: ${referral.productId}`);
+  if (referral.adId) parts.push(`Ad ID: ${referral.adId}`);
+
+  const summary = parts.join(' | ').trim();
+  senderAdContexts.set(senderId, {
+    adId: referral.adId,
+    postId: referral.postId,
+    rawAdTitle: referral.adTitle,
+    summaryText: summary,
+    photoUrl: referral.photoUrl,
+    savedAt: Date.now(),
+    consumed: false,
+  });
+}
+
+/**
+ * Trích xuất văn bản mô tả từ các thẻ sản phẩm / template / link chia sẻ trong Facebook attachments.
+ */
+export function extractFacebookAttachmentContext(attachments: any[] | undefined): {
+  imageUrls: string[];
+  cardDescriptions: string[];
+} {
+  const imageUrls: string[] = [];
+  const cardDescriptions: string[] = [];
+
+  if (!Array.isArray(attachments)) {
+    return { imageUrls, cardDescriptions };
+  }
+
+  for (const att of attachments) {
+    if (!att || typeof att !== 'object') continue;
+
+    if (att.type === 'image' && att.payload?.url) {
+      imageUrls.push(String(att.payload.url));
+      continue;
+    }
+
+    // Thẻ sản phẩm / Generic Template / Link preview (Shopee, Website, Catalog card)
+    const directTitle = typeof att.title === 'string' ? att.title.trim() : '';
+    const payloadTitle = typeof att.payload?.title === 'string' ? att.payload.title.trim() : '';
+    const elements = Array.isArray(att.payload?.elements) ? att.payload.elements : [];
+
+    if (elements.length > 0) {
+      for (const el of elements.slice(0, 2)) {
+        const elTitle = typeof el?.title === 'string' ? el.title.trim() : '';
+        const elSub = typeof el?.subtitle === 'string' ? el.subtitle.trim() : '';
+        if (elTitle || elSub) {
+          cardDescriptions.push([elTitle, elSub].filter(Boolean).join(' - '));
+        }
+        if (el?.image_url && imageUrls.length < 3) {
+          imageUrls.push(String(el.image_url));
+        }
+      }
+    } else if (directTitle || payloadTitle) {
+      cardDescriptions.push(directTitle || payloadTitle);
+    }
+  }
+
+  return { imageUrls, cardDescriptions };
+}
 
 function getFbPageAccessToken(): string {
   return (process.env.FB_PAGE_ACCESS_TOKEN || '').trim();
@@ -43,6 +355,7 @@ export async function sendFacebookReply(recipientId: string, messageText: string
   }
 
   try {
+    recordBotOutboundPreSend(recipientId, messageText);
     const url = `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`;
     const response = await axios.post(
       url,
@@ -53,6 +366,7 @@ export async function sendFacebookReply(recipientId: string, messageText: string
       { timeout: 10000 }
     );
 
+    recordBotOutboundMessageId(response.data?.message_id);
     logger.info('Sent Facebook reply successfully', {
       recipientId,
       messageId: response.data?.message_id,
@@ -124,8 +438,21 @@ export function enqueueFacebookMessage(
   senderId: string,
   text: string,
   imageUrls: string[] = [],
-  immediate: boolean = false
+  immediate: boolean = false,
+  referral?: FacebookAdReferralInput | null
 ): void {
+  if (referral) {
+    rememberFacebookAdReferral(senderId, referral);
+  }
+
+  // Nếu nhân viên Sales thật đang trực tiếp chăm sóc hội thoại này -> AI tự động nhường quyền
+  if (isPausedForHumanSales(senderId)) {
+    logger.info('Skipping Facebook AI enqueue because human sales is active on conversation', {
+      senderId,
+    });
+    return;
+  }
+
   sendFacebookTypingIndicator(senderId).catch(() => {});
 
   const cleanText = text?.trim() || '';
@@ -220,18 +547,61 @@ export function enqueueFacebookMessage(
 export async function processFacebookMessageWithAI(
   senderId: string,
   userText: string,
-  imageUrls: string[] = []
+  imageUrls: string[] = [],
+  deps?: { httpGet?: typeof axios.get }
 ): Promise<void> {
-  try {
-    const result = await runAgentTurn({
-      channel: 'FACEBOOK',
-      sessionKey: `FB_${senderId}`,
-      userName: `Khách FB (${senderId.slice(-4)})`,
-      message: userText || '',
-      imageUrls,
-    });
+  if (isPausedForHumanSales(senderId)) {
+    return;
+  }
 
-    if (result.skippedDisabled || !result.reply) {
+  try {
+    let enrichedMessage = (userText || '').trim();
+    const finalImages = [...imageUrls];
+
+    // Ghép ngữ cảnh bài Quảng cáo (nếu khách vừa bấm vào từ Click-to-Messenger Ad ở đầu phiên)
+    const adCtx = senderAdContexts.get(senderId);
+    if (adCtx && !adCtx.consumed && Date.now() - adCtx.savedAt <= AD_CONTEXT_TTL_MS) {
+      adCtx.consumed = true;
+
+      if (adCtx.postId && extractModelCodes(adCtx.summaryText).length === 0) {
+        const fullPostText = await fetchFacebookPostCaption(
+          adCtx.postId,
+          adCtx.rawAdTitle,
+          deps?.httpGet || axios.get
+        );
+        if (fullPostText) {
+          const snippet = fullPostText.replace(/\s+/g, ' ').slice(0, 450);
+          adCtx.summaryText = [
+            adCtx.rawAdTitle,
+            snippet,
+            adCtx.adId ? `Ad ID: ${adCtx.adId}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | ');
+        }
+      }
+
+      if (adCtx.summaryText) {
+        enrichedMessage = `[Ngữ cảnh quảng cáo Fanpage: Khách bấm vào từ bài quảng cáo "${adCtx.summaryText}"]\n${enrichedMessage || 'Tôi muốn tư vấn trực tiếp về sản phẩm'}`;
+      }
+      // Nếu khách không gửi ảnh riêng mà bài quảng cáo có ảnh sản phẩm -> đính kèm để hỗ trợ nhận diện mẫu máy
+      if (finalImages.length === 0 && adCtx.photoUrl) {
+        finalImages.push(adCtx.photoUrl);
+      }
+    }
+
+    const result = await runAgentTurn(
+      {
+        channel: 'FACEBOOK',
+        sessionKey: `FB_${senderId}`,
+        userName: `Khách FB (${senderId.slice(-4)})`,
+        message: enrichedMessage,
+        imageUrls: finalImages,
+      },
+      deps?.httpGet ? { httpGet: deps.httpGet } : undefined
+    );
+
+    if (result.skippedDisabled || !result.reply || isPausedForHumanSales(senderId)) {
       return;
     }
 

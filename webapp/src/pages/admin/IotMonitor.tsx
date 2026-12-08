@@ -14,6 +14,7 @@ import {
   Droplets,
   Clock,
   X,
+  ChevronLeft,
   ChevronRight,
   Layers,
   Info,
@@ -218,10 +219,15 @@ export default function IotMonitor() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Filters & Search
+  // Filters, Search & Pagination
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'online' | 'offline' | 'alerts'>('all');
   const [activeSubTab, setActiveSubTab] = useState<'devices' | 'alerts'>('devices');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 30;
+  const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
+  const [deviceStats, setDeviceStats] = useState({ total: 0, online: 0, offline: 0 });
 
   // Selected device for details modal
   const [selectedDevice, setSelectedDevice] = useState<IotDevice | null>(null);
@@ -253,19 +259,46 @@ export default function IotMonitor() {
     setTimeout(() => setCopiedSerial(null), 2000);
   };
 
-  // Fetch devices data
+  // Debounce search input & reset to page 1 on filter/search change
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
+  // Fetch devices data (server-side pagination + search + status filter)
   const fetchData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
     else setRefreshing(true);
 
     try {
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: String(PAGE_SIZE),
+        status: filterTab,
+      });
+      if (debouncedSearch) qs.set('search', debouncedSearch);
+
       const [devicesData, alertData] = await Promise.all([
-        fetchApi('/iot/devices'),
+        fetchApi(`/iot/devices?${qs.toString()}`),
         fetchApi('/iot/alerts?resolved=false')
       ]);
 
       const nextDevices: IotDevice[] = devicesData?.devices || [];
       setDevices(nextDevices);
+      if (devicesData?.pagination) {
+        setPagination(devicesData.pagination);
+      } else {
+        setPagination({ page: 1, limit: PAGE_SIZE, total: nextDevices.length, totalPages: 1 });
+      }
+      if (devicesData?.stats) {
+        setDeviceStats(devicesData.stats);
+      } else {
+        const on = nextDevices.filter((d) => d.isOnline).length;
+        setDeviceStats({ total: nextDevices.length, online: on, offline: nextDevices.length - on });
+      }
       setAlerts(alertData?.alerts || []);
       // Đồng bộ máy đang mở chi tiết với dữ liệu mới (trạng thái lệnh, online, chỉ số live)
       setSelectedDevice((prev) => (prev ? nextDevices.find((d) => d.serialNumber === prev.serialNumber) || prev : prev));
@@ -275,7 +308,7 @@ export default function IotMonitor() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [page, filterTab, debouncedSearch]);
 
   useEffect(() => {
     fetchData();
@@ -450,22 +483,13 @@ export default function IotMonitor() {
     }
   };
 
-  // Filtered devices
-  const filteredDevices = devices.filter((d) => {
-    const matchSearch =
-      d.serialNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (d.serialInfo?.customerName && d.serialInfo.customerName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (d.serialInfo?.model && d.serialInfo.model.toLowerCase().includes(searchTerm.toLowerCase()));
-    if (!matchSearch) return false;
-    if (filterTab === 'online') return d.isOnline;
-    if (filterTab === 'offline') return !d.isOnline;
-    if (filterTab === 'alerts') return d.unresolvedAlerts > 0;
-    return true;
-  });
+  // Filtered devices (server đã lọc theo search & status, chỉ hiển thị trực tiếp)
+  const filteredDevices = devices;
 
-  // Calculate statistics
-  const onlineCount = devices.filter((d) => d.isOnline).length;
-  const offlineCount = devices.filter((d) => !d.isOnline).length;
+  // Calculate statistics (dùng tổng toàn hệ thống từ server)
+  const totalDevicesCount = deviceStats.total;
+  const onlineCount = deviceStats.online;
+  const offlineCount = deviceStats.offline;
   const totalAlerts = alerts.length;
 
   return (
@@ -521,7 +545,7 @@ export default function IotMonitor() {
         <div className="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-[10px] sm:text-xs font-bold text-gray-500 uppercase tracking-wider">Tổng Thiết Bị</p>
-            <p className="text-2xl sm:text-3xl font-black text-gray-900 mt-0.5 sm:mt-1">{devices.length}</p>
+            <p className="text-2xl sm:text-3xl font-black text-gray-900 mt-0.5 sm:mt-1">{totalDevicesCount.toLocaleString('vi-VN')}</p>
           </div>
           <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-blue-50 text-[#1B3A6B] flex items-center justify-center shrink-0">
             <Cpu size={18} className="sm:w-6 sm:h-6" />
@@ -532,7 +556,7 @@ export default function IotMonitor() {
         <div className="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-[10px] sm:text-xs font-bold text-gray-500 uppercase tracking-wider">Trực Tuyến</p>
-            <p className="text-2xl sm:text-3xl font-black text-emerald-600 mt-0.5 sm:mt-1">{onlineCount}</p>
+            <p className="text-2xl sm:text-3xl font-black text-emerald-600 mt-0.5 sm:mt-1">{onlineCount.toLocaleString('vi-VN')}</p>
           </div>
           <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <Wifi size={18} className="sm:w-6 sm:h-6" />
@@ -543,7 +567,7 @@ export default function IotMonitor() {
         <div className="bg-white p-3.5 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-[10px] sm:text-xs font-bold text-gray-500 uppercase tracking-wider">Mất Kết Nối</p>
-            <p className="text-2xl sm:text-3xl font-black text-slate-500 mt-0.5 sm:mt-1">{offlineCount}</p>
+            <p className="text-2xl sm:text-3xl font-black text-slate-500 mt-0.5 sm:mt-1">{offlineCount.toLocaleString('vi-VN')}</p>
           </div>
           <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-gray-100 text-gray-500 flex items-center justify-center shrink-0">
             <WifiOff size={18} className="sm:w-6 sm:h-6" />
@@ -573,7 +597,7 @@ export default function IotMonitor() {
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
           >
-            📡 Máy IoT ({devices.length})
+            📡 Máy IoT ({totalDevicesCount.toLocaleString('vi-VN')})
           </button>
           <button
             onClick={() => setActiveSubTab('alerts')}
@@ -605,7 +629,7 @@ export default function IotMonitor() {
             {/* Filter Tabs */}
             <div className="grid grid-cols-4 sm:flex bg-gray-100 p-1 rounded-xl text-xs font-semibold text-center">
               <button
-                onClick={() => setFilterTab('all')}
+                onClick={() => { setFilterTab('all'); setPage(1); }}
                 className={`py-1.5 px-2.5 rounded-lg transition-all cursor-pointer ${
                   filterTab === 'all' ? 'bg-white text-gray-800 shadow-2xs font-bold' : 'text-gray-500'
                 }`}
@@ -613,7 +637,7 @@ export default function IotMonitor() {
                 Tất cả
               </button>
               <button
-                onClick={() => setFilterTab('online')}
+                onClick={() => { setFilterTab('online'); setPage(1); }}
                 className={`py-1.5 px-2.5 rounded-lg transition-all cursor-pointer ${
                   filterTab === 'online' ? 'bg-emerald-500 text-white shadow-2xs font-bold' : 'text-gray-500'
                 }`}
@@ -621,7 +645,7 @@ export default function IotMonitor() {
                 Online
               </button>
               <button
-                onClick={() => setFilterTab('offline')}
+                onClick={() => { setFilterTab('offline'); setPage(1); }}
                 className={`py-1.5 px-2.5 rounded-lg transition-all cursor-pointer ${
                   filterTab === 'offline' ? 'bg-gray-600 text-white shadow-2xs font-bold' : 'text-gray-500'
                 }`}
@@ -629,7 +653,7 @@ export default function IotMonitor() {
                 Offline
               </button>
               <button
-                onClick={() => setFilterTab('alerts')}
+                onClick={() => { setFilterTab('alerts'); setPage(1); }}
                 className={`py-1.5 px-2.5 rounded-lg transition-all cursor-pointer ${
                   filterTab === 'alerts' ? 'bg-rose-500 text-white shadow-2xs font-bold' : 'text-gray-500'
                 }`}
@@ -754,6 +778,7 @@ export default function IotMonitor() {
         </div>
       ) : (
         /* ── DEVICES GRID / CARDS ── */
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDevices.length === 0 ? (
             <div className="col-span-full bg-white p-12 text-center rounded-2xl border border-gray-100 shadow-sm text-gray-500">
@@ -1131,6 +1156,49 @@ export default function IotMonitor() {
             })
           )}
         </div>
+        {pagination.totalPages > 1 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-gray-100 shadow-xs mt-4">
+            <p className="text-xs sm:text-sm text-gray-600">
+              Hiển thị{' '}
+              <span className="font-bold text-gray-900">
+                {((pagination.page - 1) * pagination.limit + 1).toLocaleString('vi-VN')}
+              </span>
+              {' – '}
+              <span className="font-bold text-gray-900">
+                {Math.min(pagination.page * pagination.limit, pagination.total).toLocaleString('vi-VN')}
+              </span>{' '}
+              trong tổng{' '}
+              <span className="font-bold text-[#1B3A6B]">
+                {pagination.total.toLocaleString('vi-VN')}
+              </span>{' '}
+              thiết bị
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 h-9 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-gray-700 flex items-center gap-1 cursor-pointer"
+              >
+                <ChevronLeft size={14} />
+                Trước
+              </button>
+              <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-[#1B3A6B]">
+                Trang {pagination.page.toLocaleString('vi-VN')} / {pagination.totalPages.toLocaleString('vi-VN')}
+              </span>
+              <button
+                type="button"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                className="px-3 h-9 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-gray-700 flex items-center gap-1 cursor-pointer"
+              >
+                Sau
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+        </>
       )}
 
       {/* ── MODAL 1: DEVICE TELEMETRY DETAIL & CHART ── */}

@@ -14,7 +14,8 @@ import {
   callCustomerForOrder,
   rescheduleOrder,
   updateOrder,
-  syncSingleOrder
+  syncSingleOrder,
+  overrideMaskedCustomer
 } from '../controllers/orderController';
 import { suggestSmartKtv } from '../services/smartDispatchService';
 import logger from '../utils/logger';
@@ -50,6 +51,7 @@ router.post('/:id/call-customer', callCustomerForOrder);
 router.post('/:id/reschedule', rescheduleOrder);
 router.put('/:id', updateOrder);
 router.patch('/:id', updateOrder);
+router.patch('/:id/customer-override', requirePermission('ORDER_OVERRIDE_MASKED_CUSTOMER'), overrideMaskedCustomer);
 router.post('/:id/sync', syncSingleOrder);
 
 export default router;

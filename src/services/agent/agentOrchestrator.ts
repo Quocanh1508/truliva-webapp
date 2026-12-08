@@ -230,11 +230,19 @@ export async function runAgentTurn(
         route.detectedModels.length > 0 ? route.detectedModels : state.activeModels;
       return {
         tool: 'lookup_catalog' as const,
-        args: { models: modelsForCatalog, syncCatalog: config.syncCatalog },
+        args: {
+          models: modelsForCatalog,
+          syncCatalog: config.syncCatalog,
+          includeAlternatives: Boolean(route.includeAlternatives),
+        },
         timeoutMs: toolTimeoutMs,
         run: () =>
           lookupCatalog(
-            { models: modelsForCatalog, syncCatalog: config.syncCatalog },
+            {
+              models: modelsForCatalog,
+              syncCatalog: config.syncCatalog,
+              includeAlternatives: Boolean(route.includeAlternatives),
+            },
             { prisma: prismaClient }
           ),
       };
@@ -304,6 +312,7 @@ export async function runAgentTurn(
     catalogText,
     ragText,
     faqText,
+    isHesitationAfterQuote: route.isHesitationAfterQuote,
   });
 
   const currentUserParts: GeminiPart[] = [];

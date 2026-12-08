@@ -32,6 +32,19 @@ export function sanitizeAgentOutput(rawReply: string, turnCount: number): string
 }
 
 /**
+ * Bỏ markdown (**đậm**, *nghiêng*, # tiêu đề, gạch đầu dòng *) cho kênh chat không hiển thị markdown (TikTok...).
+ */
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/\*\*([^*]+?)\*\*/g, '$1')
+    .replace(/__([^_]+?)__/g, '$1')
+    .replace(/^(\s*)[*+]\s+/gm, '$1- ')
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+?)\*(?!\w)/gm, '$1$2')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*/g, '');
+}
+
+/**
  * Sinh phản hồi dự phòng lịch sự theo ngữ cảnh Intent (không bao giờ trả rỗng hoặc 500).
  */
 export function buildFallbackReply(params: {
