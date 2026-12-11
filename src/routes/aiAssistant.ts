@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireAdmin } from '../middleware/authSession';
+import { requireAuth, requirePermission } from '../middleware/authSession';
 import { ingestDocument, searchHybridRAG } from '../services/ragService';
 import {
   DEFAULT_FAQS,
@@ -18,6 +18,11 @@ import { DEFAULT_GEMINI_MODEL } from '../services/agent/geminiClient';
 import { syncShopPricesFromWebsite } from '../services/websitePriceSyncService';
 
 const router = Router();
+
+const canView = requirePermission('AI_ASSISTANT_VIEW');
+const canConfig = requirePermission('AI_ASSISTANT_CONFIG');
+const canManageDocs = requirePermission('AI_DOCUMENT_MANAGE');
+const canManageSessions = requirePermission('AI_CHAT_SESSION_MANAGE');
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 } // 100MB cho tài liệu kỹ thuật lớn
@@ -27,7 +32,7 @@ const upload = multer({
  * GET /api/ai-assistant/config
  * Lấy cấu hình AI hiện tại
  */
-router.get('/config', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.get('/config', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     let config = await prisma.aiBotConfig.findUnique({
       where: { id: 'default' }
@@ -66,7 +71,7 @@ router.get('/config', requireAuth, async (req: Request, res: Response): Promise<
  * PUT /api/ai-assistant/config
  * Cập nhật cấu hình AI
  */
-router.put('/config', requireAuth, requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.put('/config', requireAuth, canConfig, async (req: Request, res: Response): Promise<void> => {
   try {
     const {
       botName,
@@ -134,7 +139,7 @@ router.put('/config', requireAuth, requireAdmin, async (req: Request, res: Respo
  * GET /api/ai-assistant/catalog-summary
  * Xem tóm tắt danh mục sản phẩm & combo mà AI đang học từ DB
  */
-router.get('/catalog-summary', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.get('/catalog-summary', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     const [products, combos, shopProducts] = await Promise.all([
       prisma.product.findMany({
@@ -176,7 +181,7 @@ router.get('/catalog-summary', requireAuth, async (req: Request, res: Response):
  * POST /api/ai-assistant/sync-website-prices
  * Đồng bộ giá bán ưu đãi & giá niêm yết trực tiếp từ trulivavietnam.com vào ShopProduct
  */
-router.post('/sync-website-prices', requireAuth, requireAdmin, async (_req: Request, res: Response): Promise<void> => {
+router.post('/sync-website-prices', requireAuth, canConfig, async (_req: Request, res: Response): Promise<void> => {
   try {
     const summary = await syncShopPricesFromWebsite();
     res.json({
@@ -196,7 +201,7 @@ router.post('/sync-website-prices', requireAuth, requireAdmin, async (_req: Requ
  * POST /api/ai-assistant/test-chat
  * Khung chat thử nghiệm (Playground) cho Admin/CSKH
  */
-router.post('/test-chat', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.post('/test-chat', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     const { message, history, sessionId } = req.body;
     if (!message || typeof message !== 'string' || !message.trim()) {
@@ -242,14 +247,8 @@ router.post('/test-chat', requireAuth, async (req: Request, res: Response): Prom
  * GET /api/ai-assistant/sessions
  * Danh sách phiên chat và giám sát tokens (Dành riêng cho ADMIN và DEV)
  */
-router.get('/sessions', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.get('/sessions', requireAuth, canManageSessions, async (req: Request, res: Response): Promise<void> => {
   try {
-    const userRole = (req as any).user?.role;
-    if (userRole !== 'ADMIN' && userRole !== 'DEV') {
-      res.status(403).json({ success: false, message: 'Chức năng chỉ dành riêng cho Admin và Developer' });
-      return;
-    }
-
     const { channel, search, page = '1', limit = '20' } = req.query;
     const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 20));
@@ -322,14 +321,8 @@ router.get('/sessions', requireAuth, async (req: Request, res: Response): Promis
  * GET /api/ai-assistant/sessions/:id
  * Chi tiết lịch sử tin nhắn và tokens của 1 phiên chat (ADMIN & DEV)
  */
-router.get('/sessions/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.get('/sessions/:id', requireAuth, canManageSessions, async (req: Request, res: Response): Promise<void> => {
   try {
-    const userRole = (req as any).user?.role;
-    if (userRole !== 'ADMIN' && userRole !== 'DEV') {
-      res.status(403).json({ success: false, message: 'Chức năng chỉ dành riêng cho Admin và Developer' });
-      return;
-    }
-
     const id = req.params.id as string;
     const session = await prisma.aiChatSession.findUnique({
       where: { id },
@@ -359,14 +352,8 @@ router.get('/sessions/:id', requireAuth, async (req: Request, res: Response): Pr
  * DELETE /api/ai-assistant/sessions/:id
  * Xóa mềm phiên chat (Soft-delete: isActive = false)
  */
-router.delete('/sessions/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.delete('/sessions/:id', requireAuth, canManageSessions, async (req: Request, res: Response): Promise<void> => {
   try {
-    const userRole = (req as any).user?.role;
-    if (userRole !== 'ADMIN' && userRole !== 'DEV') {
-      res.status(403).json({ success: false, message: 'Chức năng chỉ dành riêng cho Admin và Developer' });
-      return;
-    }
-
     const id = req.params.id as string;
     await prisma.aiChatSession.update({
       where: { id },
@@ -387,7 +374,7 @@ router.delete('/sessions/:id', requireAuth, async (req: Request, res: Response):
  * GET /api/ai-assistant/documents
  * Danh sách tài liệu trong Thư viện Tri thức RAG
  */
-router.get('/documents', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.get('/documents', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     const documents: any = await prisma.$queryRawUnsafe(`
       SELECT 
@@ -417,7 +404,7 @@ router.get('/documents', requireAuth, async (req: Request, res: Response): Promi
 router.post(
   '/documents/upload',
   requireAuth,
-  requireAdmin,
+  canManageDocs,
   (req: Request, res: Response, next: any) => {
     upload.single('file')(req, res, (err: any) => {
       if (err) {
@@ -485,7 +472,7 @@ router.post(
  * POST /api/ai-assistant/documents/search-test
  * Kiểm tra kết quả truy vấn Hybrid RAG (Vector HNSW + BM25 Full-text + RRF)
  */
-router.post('/documents/search-test', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.post('/documents/search-test', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     const { query } = req.body;
     if (!query || !query.trim()) {
@@ -510,7 +497,7 @@ router.post('/documents/search-test', requireAuth, async (req: Request, res: Res
  * DELETE /api/ai-assistant/documents/:id
  * Vô hiệu hóa tài liệu (Soft-delete theo Rule 7)
  */
-router.delete('/documents/:id', requireAuth, requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.delete('/documents/:id', requireAuth, canManageDocs, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     await prisma.$executeRawUnsafe(`
@@ -533,7 +520,7 @@ router.delete('/documents/:id', requireAuth, requireAdmin, async (req: Request, 
  * POST /api/ai-assistant/trace-sources
  * Phân tích và truy vết nguồn gốc tri thức (Database, RAG Documents, FAQ, System Prompt) từ đoạn văn bản/câu trả lời
  */
-router.post('/trace-sources', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.post('/trace-sources', requireAuth, canView, async (req: Request, res: Response): Promise<void> => {
   try {
     const { text } = req.body;
     if (!text || !text.trim()) {
