@@ -381,6 +381,61 @@ export async function sendFacebookReply(recipientId: string, messageText: string
   }
 }
 
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Gửi tuần tự nhiều bong bóng tin nhắn ngắn giống nhân viên Sales đang gõ thật
+ * (có hiệu ứng typing_on và nhịp nghỉ ngắn giữa các câu; tự dừng nếu Sales thật vừa nhảy vào).
+ */
+export async function sendFacebookReplies(
+  recipientId: string,
+  messages: string[],
+  deps?: {
+    sendFn?: (recipientId: string, text: string) => Promise<boolean>;
+    typingFn?: (recipientId: string) => Promise<boolean>;
+    sleepFn?: (ms: number) => Promise<void>;
+  }
+): Promise<boolean> {
+  const cleanMessages = (messages || []).map((m) => (m || '').trim()).filter(Boolean);
+  if (cleanMessages.length === 0) return false;
+
+  const sendFn = deps?.sendFn || sendFacebookReply;
+  const typingFn = deps?.typingFn || sendFacebookTypingIndicator;
+  const sleepFn = deps?.sleepFn || defaultSleep;
+
+  let anySent = false;
+  for (let i = 0; i < cleanMessages.length; i++) {
+    if (isPausedForHumanSales(recipientId)) {
+      logger.info('Stopped remaining AI bubbles because human sales took over mid-sequence', {
+        recipientId,
+        sentCount: i,
+        totalCount: cleanMessages.length,
+      });
+      break;
+    }
+
+    const msg = cleanMessages[i];
+    if (i > 0) {
+      await typingFn(recipientId).catch(() => false);
+      const delayMs = Math.min(1800, Math.max(700, msg.length * 14));
+      await sleepFn(delayMs);
+      if (isPausedForHumanSales(recipientId)) {
+        break;
+      }
+    }
+
+    const ok = await sendFn(recipientId, msg);
+    if (ok) {
+      anySent = true;
+    } else {
+      break;
+    }
+  }
+  return anySent;
+}
+
 // ── KHÓA TUẦN TỰ THEO TỪNG NGƯỜI GỬI (PER-SENDER MUTEX) ──
 const senderLocks = new Map<string, Promise<void>>();
 
@@ -605,7 +660,8 @@ export async function processFacebookMessageWithAI(
       return;
     }
 
-    await sendFacebookReply(senderId, result.reply);
+    const bubbles = result.replies?.length ? result.replies : [result.reply];
+    await sendFacebookReplies(senderId, bubbles);
   } catch (error: any) {
     logger.error('Error processing message with Agent Orchestrator', {
       senderId,
