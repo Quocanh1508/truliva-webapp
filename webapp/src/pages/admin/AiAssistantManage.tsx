@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { fetchApi } from '../../api/client';
-import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/PermissionContext';
 import {
   Bot,
@@ -145,9 +144,10 @@ interface SessionStats {
 }
 
 export default function AiAssistantManage() {
-  const { user } = useAuth();
   const { hasPermission } = usePermission();
-  const canManageSessions = user?.role === 'ADMIN' || user?.role === 'DEV' || hasPermission('AI_CHAT_SESSION_MANAGE');
+  const canManageSessions = hasPermission('AI_CHAT_SESSION_MANAGE');
+  const canManageDocs = hasPermission('AI_DOCUMENT_MANAGE');
+  const canEditConfig = hasPermission('AI_ASSISTANT_CONFIG');
 
   const [activeTab, setActiveTab] = useState<'identity' | 'knowledge' | 'documents' | 'faq' | 'database' | 'playground' | 'sessions'>('identity');
   const [loading, setLoading] = useState(true);
@@ -714,6 +714,7 @@ export default function AiAssistantManage() {
             <span>Thử nghiệm Chat</span>
           </button>
 
+          {canEditConfig && (
           <button
             onClick={handleSave}
             disabled={saving}
@@ -722,6 +723,7 @@ export default function AiAssistantManage() {
             {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
             <span>Lưu cấu hình</span>
           </button>
+          )}
         </div>
       </div>
 
@@ -992,6 +994,7 @@ export default function AiAssistantManage() {
         <div className="space-y-6 animate-fade-in">
           {/* Top Banner & Upload Form */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {canManageDocs && (
             <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-gray-100 shadow-xs space-y-5">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -1080,6 +1083,7 @@ export default function AiAssistantManage() {
                 </button>
               </div>
             </div>
+            )}
 
             {/* Architecture Explanation Box */}
             <div className="bg-gradient-to-br from-slate-900 to-[#1B3A6B] text-white p-6 rounded-2xl shadow-xs space-y-4">
@@ -1171,6 +1175,7 @@ export default function AiAssistantManage() {
                           {new Date(doc.createdAt).toLocaleDateString('vi-VN')}
                         </td>
                         <td className="py-3 px-3 text-right">
+                          {canManageDocs && (
                           <button
                             onClick={() => handleDeleteDocument(doc.id, doc.title)}
                             className="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
@@ -1178,6 +1183,7 @@ export default function AiAssistantManage() {
                           >
                             <Trash2 size={15} />
                           </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1675,6 +1681,7 @@ export default function AiAssistantManage() {
               </p>
             </div>
 
+            {canEditConfig && (
             <button
               onClick={() => setShowAddFaq(true)}
               className="bg-[#1B3A6B] hover:bg-[#2A518E] text-white font-semibold rounded-xl px-4 py-2.5 text-xs shadow-xs transition-all flex items-center gap-1.5"
@@ -1682,6 +1689,7 @@ export default function AiAssistantManage() {
               <Plus size={15} />
               <span>Thêm câu hỏi mới</span>
             </button>
+            )}
           </div>
 
           {/* Khung thêm FAQ mới */}
@@ -1852,6 +1860,7 @@ export default function AiAssistantManage() {
                     </p>
                   </div>
 
+                  {canEditConfig && (
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
@@ -1870,6 +1879,7 @@ export default function AiAssistantManage() {
                       <Trash2 size={16} />
                     </button>
                   </div>
+                  )}
                 </div>
               )
             )}
