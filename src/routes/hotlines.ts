@@ -42,7 +42,7 @@ router.get('/filter-options', requirePermission('HOTLINE_TICKET_VIEW'), getHotli
 // CRUD & Export
 router.get('/export', requirePermission('HOTLINE_EXPORT_EXCEL'), exportHotlineTickets);
 router.get('/', requirePermission('HOTLINE_TICKET_VIEW'), getHotlineTickets);
-router.post('/', createHotlineTicket);
+router.post('/', requirePermission('HOTLINE_TICKET_CREATE'), createHotlineTicket);
 
 // Parametric routes
 router.get('/:id', requirePermission('HOTLINE_TICKET_VIEW'), getHotlineTicketById);
@@ -50,8 +50,8 @@ router.put('/:id', updateHotlineTicket);
 router.delete('/:id', deleteHotlineTicket);
 
 // Thao tác nhanh
-router.post('/:id/assign', assignHotlineTicket);
-router.post('/:id/convert-to-order', convertToServiceOrder);
-router.post('/:id/verify', verifyHotlineTicketPhase3);
+router.post('/:id/assign', requirePermission('HOTLINE_TICKET_VERIFY'), assignHotlineTicket);
+router.post('/:id/convert-to-order', requirePermission('HOTLINE_TICKET_VERIFY'), convertToServiceOrder);
+router.post('/:id/verify', requirePermission('HOTLINE_TICKET_VERIFY'), verifyHotlineTicketPhase3);
 
 export default router;
