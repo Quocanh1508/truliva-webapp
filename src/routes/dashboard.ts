@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireDashboardAccess, requirePermission } from '../middleware/authSession';
+import { requireAuth, requirePermission } from '../middleware/authSession';
 import { normalizeProvince, getProvinceSearchVariants } from '../utils/provinces';
 import { getDispatchFlowAnalytics } from '../services/smartDispatchService';
 
@@ -220,8 +220,8 @@ function classifySla(
   return { appointmentDateStr, completionDateStr, isCompleted, isCancelled, completedWithoutReport, isOnTime, isLate, isNotDue, delayDays };
 }
 
-// Tất cả dashboard routes yêu cầu quyền dashboard access
-router.use(requireAuth, requireDashboardAccess);
+// Tất cả dashboard routes yêu cầu quyền xem Dashboard
+router.use(requireAuth, requirePermission('DASHBOARD_VIEW'));
 
 /**
  * GET /api/dashboard/stats
