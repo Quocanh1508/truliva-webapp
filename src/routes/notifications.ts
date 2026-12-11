@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth } from '../middleware/authSession';
+import { requireAuth, requirePermission } from '../middleware/authSession';
 import { sendPushNotification } from '../services/notificationService';
 import { sendWebPushNotification } from '../services/webPushService';
 
@@ -221,14 +221,8 @@ router.post('/subscribe', async (req: Request, res: Response): Promise<void> => 
  * Gửi thông báo hệ thống đến các vai trò (roles) được chọn
  * Chỉ dành cho Admin hoặc Dev
  */
-router.post('/broadcast', async (req: Request, res: Response): Promise<void> => {
+router.post('/broadcast', requirePermission('BROADCAST_MANAGE'), async (req: Request, res: Response): Promise<void> => {
   try {
-    const userRole = req.user!.role;
-    if (userRole !== 'DEV' && userRole !== 'ADMIN') {
-      res.status(403).json({ error: 'Không có quyền thực hiện chức năng này' });
-      return;
-    }
-
     const { title, content, targetRoles } = req.body;
 
     if (!title || !content || !targetRoles || !Array.isArray(targetRoles) || targetRoles.length === 0) {
