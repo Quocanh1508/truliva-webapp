@@ -215,6 +215,10 @@ export default function OrderList() {
   const isViewOnlyStaff = currentUser?.role === 'STAFF' && currentUser?.group === 'Service';
   const canExportExcel = hasPermission('ORDER_EXPORT_EXCEL');
   const canUseAutoRefresh = hasPermission('ORDER_AUTO_REFRESH');
+  const canCancelOrder = hasPermission('ORDER_CANCEL');
+  const canReopenOrder = hasPermission('ORDER_REOPEN');
+  const canSyncSingle = hasPermission('ORDER_SYNC_SINGLE');
+  const canCompleteManual = hasPermission('ORDER_COMPLETE_MANUAL');
   const navigate = useNavigate();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2075,7 +2079,7 @@ export default function OrderList() {
         }
       }
 
-      const hasAssignPermission = ['ADMIN', 'COORDINATOR', 'DEV'].includes(currentUser?.role || '');
+      const hasAssignPermission = hasPermission('ORDER_ASSIGN_KTV');
 
       const payload: any = {
         workType: workType || null,
@@ -3766,7 +3770,7 @@ export default function OrderList() {
                             <button onClick={() => openAssignModal(order)} className={`${actionBtn} flex-1 whitespace-nowrap bg-blue-600 border-blue-600 text-white`}>
                               <UserPlus size={16} /> Phân công
                             </button>
-                            {!isClosed && ['ADMIN', 'COORDINATOR', 'DEV', 'SALER'].includes(currentUser?.role || '') && (
+                            {!isClosed && canCompleteManual && (
                               <button onClick={() => navigate('/ktv/report', { state: { order } })} className={`${actionBtn} flex-1 whitespace-nowrap bg-emerald-50 border-emerald-200 text-emerald-700`}>
                                 <ClipboardCheck size={16} /> Báo cáo
                               </button>
@@ -3802,7 +3806,7 @@ export default function OrderList() {
                             </button>
                           );
                         })()}
-                        {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
+                        {order.pancakeOrderId > 0 && canSyncSingle && (
                           <button onClick={() => handleSyncSingle(order.id)} disabled={syncing} className={`${actionBtn} bg-white border-gray-200 text-blue-600`} aria-label="Đồng bộ lại từ Pancake">
                             <RefreshCw size={16} className={syncing ? 'animate-spin' : ''} />
                           </button>
@@ -3815,12 +3819,12 @@ export default function OrderList() {
                         <button onClick={() => openAuditModal(order.id)} className={`${actionBtn} bg-white border-gray-200 text-gray-500`} aria-label="Lịch sử thay đổi đơn">
                           <History size={16} />
                         </button>
-                        {!isViewOnlyStaff && !isClosed && (
+                        {canCancelOrder && !isClosed && (
                           <button onClick={() => handleStatusChange(order.id, 'hủy đơn')} className={`${actionBtn} bg-white border-red-200 text-red-600`} aria-label="Hủy đơn hàng">
                             <XCircle size={16} />
                           </button>
                         )}
-                        {!isViewOnlyStaff && isClosed && (
+                        {canReopenOrder && isClosed && (
                           <button onClick={() => handleReopenOrder(order)} className={`${actionBtn} bg-white border-amber-200 text-amber-600`} aria-label="Mở lại đơn">
                             <RotateCcw size={16} />
                           </button>
@@ -4160,7 +4164,7 @@ export default function OrderList() {
                         })()}
 
                         {/* Đồng bộ đơn từ Pancake */}
-                        {order.pancakeOrderId > 0 && !isViewOnlyStaff && (
+                        {order.pancakeOrderId > 0 && canSyncSingle && (
                           <button
                             onClick={() => handleSyncSingle(order.id)}
                             className="p-1.5 text-blue-600 hover:bg-blue-50 rounded border border-transparent hover:border-blue-100 transition-colors cursor-pointer"
@@ -4172,9 +4176,7 @@ export default function OrderList() {
                         )}
 
                         {/* Báo cáo hoàn thành ca (dành cho saler, coordinator và admin cho các ca tự tạo và các ca link từ POS) */}
-                        {!isViewOnlyStaff && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
-                          ['ADMIN', 'COORDINATOR', 'DEV', 'SALER'].includes(currentUser?.role || '')
-                        ) && (
+                        {canCompleteManual && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
                           <button
                             onClick={() => navigate('/ktv/report', { state: { order } })}
                             className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded border border-transparent hover:border-emerald-100 transition-colors"
@@ -4195,7 +4197,7 @@ export default function OrderList() {
 
 
                         {/* Hủy đơn (chỉ hiện khi chưa hoàn thành/hủy) */}
-                        {!isViewOnlyStaff && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
+                        {canCancelOrder && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
                           <button
                             onClick={() => handleStatusChange(order.id, 'hủy đơn')}
                             className="p-1.5 text-red-600 hover:bg-red-50 rounded border border-transparent hover:border-red-100 transition-colors"
@@ -4206,7 +4208,7 @@ export default function OrderList() {
                         )}
  
                         {/* Mở lại đơn (Khôi phục lại tính năng mở lại đơn hàng) */}
-                        {!isViewOnlyStaff && (order.adminStatus === 'hoàn thành' || order.adminStatus === 'hủy đơn') && (
+                        {canReopenOrder && (order.adminStatus === 'hoàn thành' || order.adminStatus === 'hủy đơn') && (
                           <button
                             onClick={() => handleReopenOrder(order)}
                             className="p-1.5 text-amber-600 hover:bg-amber-50 rounded border border-transparent hover:border-amber-100 transition-colors"
