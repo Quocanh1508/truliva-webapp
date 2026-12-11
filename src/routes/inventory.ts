@@ -3,7 +3,7 @@ import axios from 'axios';
 import ExcelJS from 'exceljs';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireAdmin, requireCoordinatorOrAdmin, requirePermission } from '../middleware/authSession';
+import { requireAuth, requirePermission } from '../middleware/authSession';
 import { syncProducts } from '../scripts/syncProducts';
 import { getComboMappingsForInventory } from '../controllers/orderController';
 import { PANCAKE_API_BASE } from '../config/pancake';
@@ -174,7 +174,7 @@ router.get('/stock', async (req: Request, res: Response): Promise<void> => {
  * POST /api/inventory/sync
  * Kích hoạt đồng bộ sản phẩm từ Pancake POS trong nền (Admin only)
  */
-router.post('/sync', requireCoordinatorOrAdmin, async (req: Request, res: Response): Promise<void> => {
+router.post('/sync', requirePermission('INVENTORY_SYNC_POS'), async (req: Request, res: Response): Promise<void> => {
   try {
     await syncProducts();
     res.status(200).json({ success: true, message: 'Đã đồng bộ danh mục sản phẩm từ Pancake POS thành công!' });
