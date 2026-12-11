@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireDev } from '../middleware/authSession';
+import { requireAuth, requireDev, requirePermission } from '../middleware/authSession';
 
 const router = Router();
 
@@ -53,7 +53,7 @@ router.post('/', requireAuth, async (req: Request, res: Response): Promise<void>
  * GET /api/feedbacks
  * Danh sách đóng góp ý kiến (Chỉ DEV được xem)
  */
-router.get('/', requireAuth, requireDev, async (req: Request, res: Response): Promise<void> => {
+router.get('/', requireAuth, requirePermission('FEEDBACK_VIEW', 'DEV_FEEDBACK_MANAGE'), async (req: Request, res: Response): Promise<void> => {
   try {
     const feedbacks = await prisma.feedback.findMany({
       include: {
