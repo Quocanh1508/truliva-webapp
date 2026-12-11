@@ -848,11 +848,6 @@ export async function createHotlineTicket(req: Request, res: Response) {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
 
-    // Chặn KTV và DEV
-    if (user.role === 'KTV' || user.role === 'DEV') {
-      return res.status(403).json({ error: 'Vai trò của bạn không được phép tạo yêu cầu Hotline' });
-    }
-
     const {
       customerName, customerPhone, secondaryPhones, email, dateOfBirth,
       provinceName, address, source, channel, productName, serialNumber,
@@ -1009,11 +1004,6 @@ export async function assignHotlineTicket(req: Request, res: Response) {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
 
-    // Chỉ HOTLINE, ADMIN, COORDINATOR
-    if (!['HOTLINE', 'ADMIN', 'COORDINATOR'].includes(user.role)) {
-      return res.status(403).json({ error: 'Bạn không có quyền phân bổ yêu cầu hotline' });
-    }
-
     const id = req.params.id as string;
     const { targetTeam, handlerUserId } = req.body;
 
@@ -1065,10 +1055,6 @@ export async function convertToServiceOrder(req: Request, res: Response) {
   try {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
-
-    if (!['HOTLINE', 'ADMIN', 'COORDINATOR'].includes(user.role)) {
-      return res.status(403).json({ error: 'Bạn không có quyền chuyển yêu cầu thành ca dịch vụ' });
-    }
 
     const id = req.params.id as string;
     const existing = await prisma.hotlineTicket.findUnique({ where: { id } });
@@ -1167,11 +1153,6 @@ export async function verifyHotlineTicketPhase3(req: Request, res: Response) {
   try {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
-
-    // Chỉ HOTLINE, ADMIN, COORDINATOR
-    if (!['HOTLINE', 'ADMIN', 'COORDINATOR'].includes(user.role)) {
-      return res.status(403).json({ error: 'Bạn không có quyền xử lý Phase 3' });
-    }
 
     const id = req.params.id as string;
     const {
