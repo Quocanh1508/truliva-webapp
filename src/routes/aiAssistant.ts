@@ -227,6 +227,7 @@ router.post('/test-chat', requireAuth, canView, async (req: Request, res: Respon
     res.json({
       success: true,
       reply: result.reply,
+      replies: Array.isArray(result.replies) && result.replies.length > 0 ? result.replies : (result.reply ? [result.reply] : []),
       sessionId: result.sessionId,
       retrievedChunks: Array.isArray(result.retrievedChunks) ? result.retrievedChunks : [],
       tokens: {
