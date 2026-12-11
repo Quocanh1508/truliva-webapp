@@ -154,9 +154,9 @@ router.post(
   }
 );
 import { syncProducts } from '../scripts/syncProducts';
-import { authenticate, authorize, blockInProduction } from '../middleware/authSession';
+import { authenticate, authorize, blockInProduction, requirePermission } from '../middleware/authSession';
 
-router.get(['/sync-products', '/test-sync'], authenticate, authorize('ADMIN'), async (req: Request, res: Response): Promise<void> => {
+router.get(['/sync-products', '/test-sync'], authenticate, requirePermission('INVENTORY_SYNC_POS'), async (req: Request, res: Response): Promise<void> => {
   try {
     syncProducts().catch(err => logger.error('Sync failed', err));
     res.status(200).json({ message: 'Sync process started in the background.' });
