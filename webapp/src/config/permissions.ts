@@ -287,7 +287,7 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     module: 'reports',
     name: 'Duyệt / Từ chối Báo cáo KTV',
     description: 'Phê duyệt hoặc từ chối báo cáo nghiệm thu ca',
-    defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR', 'STAFF'],
+    defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR'],
     addedAt: 'v1.0'
   },
   {
@@ -364,22 +364,6 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     name: 'Xem danh sách kho & tồn kho',
     description: 'Xem tồn kho thực tế tại kho chính và trạm',
     defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR'],
-    addedAt: 'v1.0'
-  },
-  {
-    key: 'INVENTORY_MANAGE_WAREHOUSE',
-    module: 'inventory',
-    name: 'Tạo mới & chỉnh sửa kho hàng',
-    description: 'Quản lý thông tin và cấu hình các kho',
-    defaultRoles: ['ADMIN'],
-    addedAt: 'v1.0'
-  },
-  {
-    key: 'INVENTORY_TRANSFER',
-    module: 'inventory',
-    name: 'Nhập / Xuất / Điều chuyển vật tư',
-    description: 'Thao tác điều chuyển vật tư linh kiện giữa các kho',
-    defaultRoles: ['ADMIN', 'COORDINATOR'],
     addedAt: 'v1.0'
   },
   {
@@ -471,7 +455,7 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     module: 'ai_assistant',
     name: 'Xem & Thử nghiệm Trợ lý AI',
     description: 'Quyền xem cấu hình bot AI, giọng điệu, danh mục cẩm nang và chat thử nghiệm',
-    defaultRoles: ['ADMIN', 'DEV'],
+    defaultRoles: ['ADMIN', 'DEV', 'HOTLINE', 'SALE_SUPERVISOR', 'SALER'],
     addedAt: '2026-11-03'
   },
   {
