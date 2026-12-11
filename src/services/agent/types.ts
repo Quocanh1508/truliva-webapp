@@ -93,6 +93,7 @@ export interface AgentTurnInput {
 
 export interface AgentTurnOutput {
   reply: string;
+  replies: string[];
   sessionId: string | null;
   retrievedChunks: any[];
   tokens: TokenUsage;
