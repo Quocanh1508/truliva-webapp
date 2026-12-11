@@ -83,13 +83,16 @@ router.get('/ktvs', requireAuth, requirePermission('ORDER_VIEW', 'DASHBOARD_VIEW
 // ==========================================
 // ADMIN ROUTES
 // ==========================================
+// Xuất Excel có quyền riêng trong ma trận, nên đăng ký trước chốt quản lý tài khoản bên dưới
+router.get('/export', requireAuth, requirePermission('USER_EXPORT_EXCEL'), exportUsers);
+
 router.use(requireAuth, requireCoordinatorOrAdmin, requirePermission('USER_MANAGE', 'USER_PERMISSIONS_MATRIX'));
 
 /**
  * GET /api/users/export
- * Xuất Excel danh sách KTV / Nhân viên theo bộ lọc (Admin only)
+ * Xuất Excel danh sách KTV / Nhân viên theo bộ lọc
  */
-router.get('/export', async (req: Request, res: Response): Promise<void> => {
+async function exportUsers(req: Request, res: Response): Promise<void> {
   try {
     const { search, mainStationId, techStationId, status } = req.query;
 
@@ -250,7 +253,7 @@ router.get('/export', async (req: Request, res: Response): Promise<void> => {
     logger.error('Export users error', { error: error.message });
     res.status(500).json({ error: 'Lỗi xuất file Excel' });
   }
-});
+}
 
 /**
  * GET /api/users
