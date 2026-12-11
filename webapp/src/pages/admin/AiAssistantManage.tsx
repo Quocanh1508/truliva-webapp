@@ -649,22 +649,38 @@ export default function AiAssistantManage() {
         method: 'POST',
         body: JSON.stringify({ message: userMsg, history, sessionId: currentSessionId })
       });
-      if (res.success && res.reply) {
+      if (res.success && (res.reply || (Array.isArray(res.replies) && res.replies.length > 0))) {
         if (res.sessionId) {
           setCurrentSessionId(res.sessionId);
         }
-        setChatMessages(prev => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: res.reply,
-            time: nowTime,
-            retrievedChunks: res.retrievedChunks || [],
-            tokens: res.tokens,
-            latencyMs: res.latencyMs,
-            model: res.model
+        const bubbles: string[] =
+          Array.isArray(res.replies) && res.replies.length > 0
+            ? res.replies.filter((b: unknown) => typeof b === 'string' && b.trim().length > 0)
+            : [res.reply];
+
+        for (let i = 0; i < bubbles.length; i++) {
+          if (i > 0) {
+            await new Promise(resolve => setTimeout(resolve, 450));
           }
-        ]);
+          const isLast = i === bubbles.length - 1;
+          const bubbleTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+          setChatMessages(prev => [
+            ...prev,
+            {
+              sender: 'ai',
+              text: bubbles[i],
+              time: bubbleTime,
+              ...(isLast
+                ? {
+                    retrievedChunks: res.retrievedChunks || [],
+                    tokens: res.tokens,
+                    latencyMs: res.latencyMs,
+                    model: res.model
+                  }
+                : {})
+            }
+          ]);
+        }
       } else {
         setChatMessages(prev => [...prev, { sender: 'ai', text: 'Dạ Truliva gặp chút trục trặc khi suy luận, bạn thử lại nhé!', time: nowTime }]);
       }
