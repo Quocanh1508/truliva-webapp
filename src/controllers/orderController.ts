@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth, requireAdmin } from '../middleware/authSession';
+import { userHasPermission } from '../middleware/authSession';
 import { Prisma } from '@prisma/client';
 import { syncOrderStatusToPancake, processOrderEvent } from '../services/orderProcessor';
 import { syncRecentOrders, reconcileDraftOrders } from '../services/orderSyncScheduler';
@@ -890,15 +890,6 @@ export async function getOrders(req: Request, res: Response): Promise<void> {
  */
 export async function createManualOrder(req: Request, res: Response): Promise<void> {
   try {
-    const role = req.user?.role;
-    const group = req.user?.group;
-
-    // Chặn các vai trò không có quyền điều chỉnh (KTV và STAFF Service)
-    if (role === 'KTV' || (role === 'STAFF' && group === 'Service')) {
-      res.status(403).json({ error: 'Bạn không có quyền tạo đơn hàng/ca dịch vụ.' });
-      return;
-    }
-
     const {
       customerName,
       customerPhone,
@@ -1088,18 +1079,6 @@ export async function createManualOrder(req: Request, res: Response): Promise<vo
  */
 export async function exportOrdersExcel(req: Request, res: Response): Promise<void> {
   try {
-    const role = req.user?.role;
-    const group = req.user?.group;
-    const isAllowed =
-      role === 'ADMIN' ||
-      role === 'DEV' ||
-      role === 'COORDINATOR' ||
-      (role === 'STAFF' && group === 'Service');
-
-    if (!isAllowed) {
-      res.status(403).json({ error: 'Bạn không có quyền xuất file Excel' });
-      return;
-    }
     const {
       sortBy = 'createdAt',
       sortOrder = 'desc',
@@ -2052,6 +2031,15 @@ export async function rescheduleOrder(req: Request, res: Response): Promise<void
 }
 
 
+/** Quyền cần có để đổi trạng thái đơn từ `oldStatus` sang `newStatus` (null = không cần quyền riêng). */
+export function statusChangePermission(oldStatus: string | null, newStatus?: string | null): 'ORDER_CANCEL' | 'ORDER_REOPEN' | 'ORDER_COMPLETE_MANUAL' | null {
+  if (!newStatus || newStatus === oldStatus) return null;
+  if (newStatus === 'hủy đơn') return 'ORDER_CANCEL';
+  if (oldStatus === 'hoàn thành' || oldStatus === 'hủy đơn') return 'ORDER_REOPEN';
+  if (newStatus === 'hoàn thành') return 'ORDER_COMPLETE_MANUAL';
+  return null;
+}
+
 /**
  * PATCH /api/orders/:id
  * Cập nhật đơn hàng (trạng thái, phân công, loại CV, trạm, hủy/khôi phục...)
@@ -2086,11 +2074,16 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Kiểm tra phân quyền chỉnh sửa cho đơn hàng tự tạo (manual order)
+    const statusPermission = statusChangePermission(oldOrder.adminStatus, adminStatus);
+    if (statusPermission && !(await userHasPermission(req.user, statusPermission))) {
+      res.status(403).json({ error: 'Tài khoản của bạn không có quyền thực hiện thao tác này' });
+      return;
+    }
+
+    // Kiểm tra phân quyền chỉnh sửa cho đơn hàng tự tạo (manual order): có quyền hoặc là người tạo
     const isManualOrder = oldOrder.pancakeOrderId < 0;
     if (isManualOrder) {
-      const hasPrivilegedRole = role === 'ADMIN' || role === 'DEV' || role === 'COORDINATOR';
-      if (!hasPrivilegedRole) {
+      if (!(await userHasPermission(req.user, 'ORDER_EDIT_MANUAL'))) {
         const creationLog = await prisma.auditLog.findFirst({
           where: {
             entityType: 'Order',
@@ -2121,7 +2114,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
       }
     }
 
-    const hasAssignPermission = role === 'ADMIN' || role === 'DEV' || role === 'COORDINATOR';
+    const hasAssignPermission = await userHasPermission(req.user, 'ORDER_ASSIGN_KTV');
 
     // ── KTV Assignment Protection Guard ──
     let effectiveAssignedKtvId = assignedKtvId;
@@ -2630,14 +2623,6 @@ export async function syncSingleOrder(req: Request, res: Response): Promise<void
   try {
     const id = req.params.id as string;
 
-    // Check permissions
-    const role = req.user?.role;
-    const group = req.user?.group;
-    if (role === 'KTV' || (role === 'STAFF' && group === 'Service')) {
-      res.status(403).json({ error: 'Bạn không có quyền đồng bộ đơn hàng từ Pancake.' });
-      return;
-    }
-
     const order = await prisma.order.findUnique({
       where: { id },
       select: { pancakeOrderId: true }
@@ -2694,15 +2679,6 @@ export async function syncSingleOrder(req: Request, res: Response): Promise<void
  */
 export async function syncOrders(req: Request, res: Response): Promise<void> {
   try {
-    const role = req.user?.role;
-    const group = req.user?.group;
-
-    // Chỉ cho phép các vai trò có quyền phân công (ngoại trừ KTV và STAFF thuộc nhóm Service)
-    if (role === 'KTV' || (role === 'STAFF' && group === 'Service')) {
-      res.status(403).json({ error: 'Bạn không có quyền đồng bộ đơn hàng từ Pancake.' });
-      return;
-    }
-
     // 🛡️ Kiểm tra trạng thái Cầu chì tự ngắt Circuit Breaker
     const cbStatus = pancakeCircuitBreaker.getStatus();
     if (cbStatus.isLocked) {
@@ -2719,7 +2695,7 @@ export async function syncOrders(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    logger.info('Manual orders sync initiated by user', { userId: req.user?.id, role });
+    logger.info('Manual orders sync initiated by user', { userId: req.user?.id, role: req.user?.role });
     const [count, reconciledCount] = await Promise.all([
       syncRecentOrders(30),
       reconcileDraftOrders(30)
@@ -2745,13 +2721,6 @@ export async function syncOrders(req: Request, res: Response): Promise<void> {
  */
 export async function bulkAssignOrders(req: Request, res: Response): Promise<void> {
   try {
-    const role = req.user?.role;
-    // Phân quyền: Chỉ ADMIN, DEV, COORDINATOR
-    if (role !== 'ADMIN' && role !== 'DEV' && role !== 'COORDINATOR') {
-      res.status(403).json({ error: 'Bạn không có quyền thực hiện phân bổ hàng loạt.' });
-      return;
-    }
-
     const {
       orderIds,
       mainStationId,
@@ -3021,12 +2990,6 @@ export async function bulkAssignOrders(req: Request, res: Response): Promise<voi
  */
 export async function bulkCancelOrders(req: Request, res: Response): Promise<void> {
   try {
-    const role = req.user?.role;
-    if (role !== 'ADMIN' && role !== 'DEV' && role !== 'COORDINATOR') {
-      res.status(403).json({ error: 'Bạn không có quyền hủy đơn hàng loạt.' });
-      return;
-    }
-
     const { orderIds } = req.body;
 
     if (!Array.isArray(orderIds) || orderIds.length === 0) {
