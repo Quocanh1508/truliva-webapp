@@ -302,17 +302,35 @@ export function startPancakeChatPoller(cfg: PollerConfig): () => void {
       message: isComment ? `[Khách bình luận dưới video TikTok${caption ? `: "${caption}"` : ''}]\n${text}` : text,
       imageUrls,
     });
-    const reply = stripMarkdown(result.reply || '');
+    const rawBubbles = result.replies?.length ? result.replies : (result.reply ? [result.reply] : []);
+    const bubbles = rawBubbles.map((b) => stripMarkdown(b).trim()).filter(Boolean);
+    const reply = bubbles.join('\n\n');
     const agentMs = Date.now() - agentStart;
     if (!reply) return;
+
+    async function sendInboxBubbles(targetConvId: string): Promise<{ ok: boolean; error?: string }> {
+      let lastRes: { ok: boolean; error?: string } = { ok: false, error: 'empty' };
+      for (let i = 0; i < bubbles.length; i++) {
+        if (i > 0) {
+          const delayMs = Math.min(1600, Math.max(700, bubbles[i].length * 12));
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+        lastRes = await send(targetConvId, { action: 'reply_inbox', message: bubbles[i] });
+        if (!lastRes.ok) {
+          return i > 0 ? { ok: true } : lastRes;
+        }
+      }
+      return lastRes;
+    }
 
     let sent: { ok: boolean; error?: string };
     let via = 'inbox';
     if (!isComment) {
-      sent = await send(conv.id, { action: 'reply_inbox', message: reply });
+      sent = await sendInboxBubbles(conv.id);
     } else {
       sent = { ok: false, error: 'not eligible' };
       if (lastComment.can_reply_privately) {
+        // TikTok chỉ cho phép 1 private_reply cho mỗi bình luận nên gửi gộp
         via = 'private_reply';
         sent = await send(conv.id, {
           action: 'private_replies', post_id: data.post?.id, message_id: lastComment.id, from_id: lastComment.from?.id, message: reply,
@@ -320,7 +338,7 @@ export function startPancakeChatPoller(cfg: PollerConfig): () => void {
       }
       if (!sent.ok && inboxConv) {
         via = 'existing_inbox';
-        sent = await send(inboxConv.id, { action: 'reply_inbox', message: reply });
+        sent = await sendInboxBubbles(inboxConv.id);
       }
     }
     if (!sent.ok) {
