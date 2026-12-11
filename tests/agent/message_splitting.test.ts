@@ -10,6 +10,8 @@ import {
 import {
   clearFacebookBotRuntimeStateForTests,
   handleFacebookPageEcho,
+  isPausedForHumanSales,
+  processFacebookCommentPrivateReply,
   sendFacebookReplies,
 } from '../../src/services/facebookAiBot';
 
@@ -108,6 +110,94 @@ async function main() {
   );
   assert.ok(!cleanMd.includes('*') && !cleanMd.includes('`') && !cleanMd.includes('###'), `Markdown leaked: ${cleanMd}`);
   assert.ok(cleanMd.includes('Truliva Lavita CR-ZX5170'));
+
+  // 9. Facebook comment Private Reply (Kiểu 2): self-loop guard, dedupe, post caption, Private Reply payload & echo protection
+  clearFacebookBotRuntimeStateForTests();
+  const prevToken = process.env.FB_PAGE_ACCESS_TOKEN;
+  process.env.FB_PAGE_ACCESS_TOKEN = 'test_token_for_unit_test';
+  try {
+    // 9a. Ignore Page's own comment
+    const selfOk = await processFacebookCommentPrivateReply({
+      pageId: 'PAGE_1',
+      commentId: 'C_SELF',
+      commenterId: 'PAGE_1',
+      message: 'Cảm ơn quý khách',
+    });
+    assert.strictEqual(selfOk, false);
+
+    // 9b. Valid customer comment -> fetches caption, sends Private Reply to comment_id, and does NOT pause on own echo
+    const postedPayloads: any[] = [];
+    let capturedPromptMessage = '';
+    const commentOk = await processFacebookCommentPrivateReply(
+      {
+        pageId: 'PAGE_1',
+        commentId: 'C_1001',
+        postId: 'POST_999',
+        commenterId: 'USER_88',
+        commenterName: 'Anh Minh',
+        message: 'Giá bao nhiêu vậy shop?',
+      },
+      {
+        httpGet: (async () => ({ data: { message: 'Máy lọc nước âm tủ Truliva UR3626 ưu đãi lớn!' } })) as any,
+        httpPost: (async (_url: string, body: any) => {
+          postedPayloads.push(body);
+          return { data: { recipient_id: 'PSID_MINH', message_id: 'MID_PRIV_1' } };
+        }) as any,
+        runAgentFn: (async (input: any) => {
+          capturedPromptMessage = input.message;
+          return {
+            reply: 'Dạ mẫu UR3626 đang có giá ưu đãi 10.900.000 đ ạ.',
+            replies: ['Dạ mẫu UR3626 đang có giá ưu đãi 10.900.000 đ ạ.'],
+            sessionId: null,
+            retrievedChunks: [],
+            tokens: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+            latencyMs: 10,
+            model: 'test',
+            trace: {
+              intent: 'PRODUCT_PRICE_SPEC',
+              detectedModels: ['UR3626'],
+              activeModels: ['UR3626'],
+              toolResults: [],
+              modelUsed: 'test',
+              usedFallbackReply: false,
+              totalLatencyMs: 10,
+            },
+          };
+        }) as any,
+      }
+    );
+    assert.strictEqual(commentOk, true);
+    assert.ok(capturedPromptMessage.includes('UR3626'), 'Caption context must be injected');
+    assert.ok(capturedPromptMessage.includes('Giá bao nhiêu vậy shop?'));
+    assert.strictEqual(postedPayloads.length, 1);
+    assert.deepStrictEqual(postedPayloads[0], {
+      recipient: { comment_id: 'C_1001' },
+      message: { text: 'Dạ mẫu UR3626 đang có giá ưu đãi 10.900.000 đ ạ.' },
+    });
+
+    // 9c. Duplicate webhook retry for C_1001 is ignored
+    const dupOk = await processFacebookCommentPrivateReply({
+      pageId: 'PAGE_1',
+      commentId: 'C_1001',
+      commenterId: 'USER_88',
+      message: 'Giá bao nhiêu vậy shop?',
+    });
+    assert.strictEqual(dupOk, false);
+    assert.strictEqual(postedPayloads.length, 1);
+
+    // 9d. Immediate is_echo of our Private Reply must NOT pause bot for PSID_MINH
+    const pausedByEcho = handleFacebookPageEcho({
+      recipientId: 'PSID_MINH',
+      mid: 'MID_PRIV_1',
+      text: 'Dạ mẫu UR3626 đang có giá ưu đãi 10.900.000 đ ạ.',
+    });
+    assert.strictEqual(pausedByEcho, false);
+    assert.strictEqual(isPausedForHumanSales('PSID_MINH'), false);
+  } finally {
+    if (prevToken === undefined) delete process.env.FB_PAGE_ACCESS_TOKEN;
+    else process.env.FB_PAGE_ACCESS_TOKEN = prevToken;
+    clearFacebookBotRuntimeStateForTests();
+  }
 
   console.log('ALL_TESTS_PASSED', { r2Count: r2.length, r2 });
 }

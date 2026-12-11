@@ -13,6 +13,7 @@ import {
   rememberFacebookAdReferral,
   extractFacebookAttachmentContext,
   handleFacebookPageEcho,
+  processFacebookCommentPrivateReply,
 } from '../services/facebookAiBot';
 
 const router = Router();
@@ -370,6 +371,47 @@ router.post('/facebook', (req: Request, res: Response): void => {
               // Sự kiện mở khung chat từ Click-to-Messenger Ad (chưa gửi câu hỏi) -> lưu sẵn ngữ cảnh Ad chờ câu đầu tiên của khách
               rememberFacebookAdReferral(senderId, referral);
             }
+          }
+        }
+
+        // Xử lý bình luận mới trên bài viết / Reels / Ads của Fanpage (chỉ gửi Private Reply vào Messenger)
+        if (Array.isArray(entry.changes)) {
+          for (const change of entry.changes) {
+            if (change?.field !== 'feed') continue;
+            const val = change.value;
+            if (!val || val.item !== 'comment' || val.verb !== 'add') continue;
+
+            const commentId = val.comment_id ? String(val.comment_id) : '';
+            const commenterId = val.from?.id ? String(val.from.id) : undefined;
+            const pageId = entry.id ? String(entry.id) : undefined;
+
+            if (!commentId || (pageId && commenterId && pageId === commenterId)) {
+              continue;
+            }
+
+            logger.info('Processing incoming Facebook comment for Private Reply', {
+              commentId,
+              postId: val.post_id,
+              commenterId,
+              hasText: !!val.message,
+              hasPhoto: !!val.photo,
+            });
+
+            processFacebookCommentPrivateReply({
+              pageId,
+              commentId,
+              postId: val.post_id ? String(val.post_id) : undefined,
+              parentId: val.parent_id ? String(val.parent_id) : undefined,
+              commenterId,
+              commenterName: val.from?.name ? String(val.from.name) : undefined,
+              message: typeof val.message === 'string' ? val.message : '',
+              photoUrl: typeof val.photo === 'string' ? val.photo : undefined,
+            }).catch((err) => {
+              logger.error('Unhandled error in processFacebookCommentPrivateReply', {
+                commentId,
+                error: err?.message || String(err),
+              });
+            });
           }
         }
       }

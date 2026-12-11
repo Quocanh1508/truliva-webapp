@@ -35,6 +35,9 @@ const postMessageCache = new Map<string, { text: string; cachedAt: number }>();
 const humanHandoverUntil = new Map<string, number>();
 const recentBotMessageIds = new Set<string>();
 const recentBotOutboundTexts = new Map<string, Array<{ normText: string; sentAt: number }>>();
+const recentGlobalBotTexts: Array<{ normText: string; sentAt: number }> = [];
+const processedCommentIds = new Map<string, number>();
+const COMMENT_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
 
 // Các mẫu tin chào tự động của Meta Ads / Welcome Greeting / Private Reply từ bình luận (KHÔNG phải nhân viên Sales gõ tay)
 const AUTOMATED_PAGE_ECHO_PATTERNS = [
@@ -93,6 +96,16 @@ function recordBotOutboundMessageId(messageId?: string): void {
   }, BOT_ECHO_TRACK_TTL_MS).unref?.();
 }
 
+function recordGlobalBotOutboundPreSend(messageText: string): void {
+  const normText = normalizeEchoText(messageText);
+  if (!normText) return;
+  const now = Date.now();
+  while (recentGlobalBotTexts.length > 0 && now - recentGlobalBotTexts[0].sentAt >= BOT_ECHO_TRACK_TTL_MS) {
+    recentGlobalBotTexts.shift();
+  }
+  recentGlobalBotTexts.push({ normText, sentAt: now });
+}
+
 export function isOwnBotEcho(recipientId: string, mid?: string, text?: string): boolean {
   if (mid && recentBotMessageIds.has(mid)) {
     return true;
@@ -101,8 +114,12 @@ export function isOwnBotEcho(recipientId: string, mid?: string, text?: string): 
   if (!normText) return false;
   const now = Date.now();
   const list = recentBotOutboundTexts.get(recipientId);
-  if (!list || list.length === 0) return false;
-  return list.some((item) => now - item.sentAt < BOT_ECHO_TRACK_TTL_MS && item.normText === normText);
+  if (list && list.some((item) => now - item.sentAt < BOT_ECHO_TRACK_TTL_MS && item.normText === normText)) {
+    return true;
+  }
+  return recentGlobalBotTexts.some(
+    (item) => now - item.sentAt < BOT_ECHO_TRACK_TTL_MS && item.normText === normText
+  );
 }
 
 /**
@@ -177,6 +194,8 @@ export function clearFacebookBotRuntimeStateForTests(): void {
   humanHandoverUntil.clear();
   recentBotMessageIds.clear();
   recentBotOutboundTexts.clear();
+  recentGlobalBotTexts.length = 0;
+  processedCommentIds.clear();
 }
 
 /**
@@ -434,6 +453,180 @@ export async function sendFacebookReplies(
     }
   }
   return anySent;
+}
+
+export interface FacebookFeedCommentInput {
+  pageId?: string;
+  commentId: string;
+  postId?: string;
+  parentId?: string;
+  commenterId?: string;
+  commenterName?: string;
+  message?: string;
+  photoUrl?: string;
+}
+
+/**
+ * Gửi tin nhắn riêng (Private Reply) vào Messenger của người vừa bình luận dưới bài viết/Reels/Quảng cáo.
+ * Meta chỉ cho phép 1 Private Reply cho mỗi comment_id (trong vòng 7 ngày).
+ */
+export async function sendFacebookPrivateReply(
+  commentId: string,
+  messageText: string,
+  deps?: { httpPost?: typeof axios.post }
+): Promise<{ ok: boolean; recipientId?: string; messageId?: string; error?: string }> {
+  const token = getFbPageAccessToken();
+  if (!token) {
+    logger.warn('FB_PAGE_ACCESS_TOKEN is missing, skipping Facebook private reply', { commentId });
+    return { ok: false, error: 'MISSING_TOKEN' };
+  }
+
+  try {
+    // Ghi nhận trước khi gửi để sự kiện is_echo ngay sau đó không bị nhầm là Sales thật nhảy vào
+    recordGlobalBotOutboundPreSend(messageText);
+    const httpPost = deps?.httpPost || axios.post;
+    const url = `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`;
+    const response = await httpPost(
+      url,
+      {
+        recipient: { comment_id: commentId },
+        message: { text: messageText },
+      },
+      { timeout: 10000 }
+    );
+
+    const recipientId = response.data?.recipient_id ? String(response.data.recipient_id) : undefined;
+    const messageId = response.data?.message_id ? String(response.data.message_id) : undefined;
+    if (recipientId) {
+      recordBotOutboundPreSend(recipientId, messageText);
+    }
+    recordBotOutboundMessageId(messageId);
+
+    logger.info('Sent Facebook comment private reply successfully', {
+      commentId,
+      recipientId,
+      messageId,
+    });
+    return { ok: true, recipientId, messageId };
+  } catch (error: any) {
+    const errData = error?.response?.data || error?.message || String(error);
+    logger.error('Failed to send Facebook comment private reply', {
+      commentId,
+      error: errData,
+    });
+    return { ok: false, error: typeof errData === 'string' ? errData : JSON.stringify(errData) };
+  }
+}
+
+function markCommentProcessedIfNew(commentId: string): boolean {
+  const now = Date.now();
+  // Dọn bớt entry cũ quá 24h nếu Map lớn
+  if (processedCommentIds.size > 2000) {
+    for (const [id, ts] of processedCommentIds.entries()) {
+      if (now - ts >= COMMENT_DEDUPE_TTL_MS) {
+        processedCommentIds.delete(id);
+      }
+    }
+  }
+  const existing = processedCommentIds.get(commentId);
+  if (existing && now - existing < COMMENT_DEDUPE_TTL_MS) {
+    return false;
+  }
+  processedCommentIds.set(commentId, now);
+  return true;
+}
+
+/**
+ * Xử lý bình luận mới dưới bài viết/Reels/Ads của Fanpage (Kiểu 2: chỉ gửi Private Reply vào Messenger).
+ */
+export async function processFacebookCommentPrivateReply(
+  input: FacebookFeedCommentInput,
+  deps?: {
+    httpGet?: typeof axios.get;
+    httpPost?: typeof axios.post;
+    runAgentFn?: typeof runAgentTurn;
+  }
+): Promise<boolean> {
+  const commentId = (input.commentId || '').trim();
+  const commentText = (input.message || '').trim();
+  const photoUrl = (input.photoUrl || '').trim();
+
+  if (!commentId) return false;
+
+  // Bỏ qua bình luận của chính Fanpage để tránh vòng lặp vô hạn
+  if (input.pageId && input.commenterId && String(input.pageId) === String(input.commenterId)) {
+    return false;
+  }
+
+  // Bỏ qua bình luận hoàn toàn trống (không chữ, không ảnh)
+  if (!commentText && !photoUrl) {
+    return false;
+  }
+
+  // Chống xử lý trùng nếu Meta retry webhook
+  if (!markCommentProcessedIfNew(commentId)) {
+    logger.info('Skipping duplicate Facebook comment webhook', { commentId });
+    return false;
+  }
+
+  const lockKey = `COMMENT_${input.commenterId || commentId}`;
+  let sentOk = false;
+
+  await enqueueSenderTask(lockKey, async () => {
+    try {
+      const postCaption = await fetchFacebookPostCaption(
+        input.postId,
+        undefined,
+        deps?.httpGet || axios.get
+      );
+      const captionSnippet = postCaption ? postCaption.replace(/\s+/g, ' ').slice(0, 450) : '';
+
+      const contextHeader = captionSnippet
+        ? `[Khách bình luận dưới bài viết/Reels Fanpage: "${captionSnippet}"]`
+        : '[Khách bình luận dưới bài viết/Reels Fanpage]';
+      const enrichedMessage = `${contextHeader}\n${commentText || 'Tôi muốn tư vấn về sản phẩm trong bài viết'}`;
+
+      const runAgent = deps?.runAgentFn || runAgentTurn;
+      const result = await runAgent(
+        {
+          channel: 'FACEBOOK',
+          sessionKey: `FB_COMMENT_${input.commenterId || commentId}`,
+          userName: input.commenterName
+            ? `Khách FB (${input.commenterName})`
+            : `Khách FB comment (${commentId.slice(-4)})`,
+          message: enrichedMessage,
+          imageUrls: photoUrl ? [photoUrl] : [],
+        },
+        deps?.httpGet ? { httpGet: deps.httpGet } : undefined
+      );
+
+      if (result.skippedDisabled || !result.reply) {
+        return;
+      }
+
+      const sendRes = await sendFacebookPrivateReply(commentId, result.reply, {
+        httpPost: deps?.httpPost,
+      });
+      sentOk = sendRes.ok;
+
+      // Lưu ngữ cảnh bài viết cho PSID vừa nhận Private Reply để nếu khách nhắn tiếp trong Messenger, AI vẫn nhớ bài nào
+      if (sendRes.ok && sendRes.recipientId && (input.postId || captionSnippet)) {
+        rememberFacebookAdReferral(sendRes.recipientId, {
+          postId: input.postId,
+          adTitle: captionSnippet || undefined,
+          source: 'COMMENT_PRIVATE_REPLY',
+        });
+      }
+    } catch (error: any) {
+      logger.error('Error processing Facebook comment for private reply', {
+        commentId,
+        postId: input.postId,
+        error: error?.response?.data || error?.message || String(error),
+      });
+    }
+  });
+
+  return sentOk;
 }
 
 // ── KHÓA TUẦN TỰ THEO TỪNG NGƯỜI GỬI (PER-SENDER MUTEX) ──
