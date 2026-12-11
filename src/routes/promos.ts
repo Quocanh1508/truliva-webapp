@@ -1,36 +1,26 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import prisma from '../config/database';
 import logger from '../utils/logger';
-import { requireAuth } from '../middleware/authSession';
+import { requireAuth, requirePermission, userHasPermission } from '../middleware/authSession';
 
 const router = Router();
 
 // Tất cả các route yêu cầu đăng nhập
 router.use(requireAuth);
 
-/**
- * Middleware cho phép Admin và Dev sửa đổi cấu hình khuyến mãi.
- */
-function requireAdminOrDev(req: Request, res: Response, next: NextFunction): void {
-  const role = req.user?.role;
-  if (role !== 'ADMIN' && role !== 'DEV') {
-    res.status(403).json({ error: 'Không có quyền thực hiện hành động này. Chỉ dành cho Admin/Dev.' });
-    return;
-  }
-  next();
-}
+const requirePromoManage = requirePermission('PROMO_MANAGE');
 
 /**
- * Middleware cho phép Admin, Dev, Coordinator, Sales, Hotline xem cấu hình khuyến mãi.
+ * Xem danh sách khuyến mãi: vai trò bán hàng/điều phối (chọn mã khi tạo đơn) hoặc ai có quyền PROMO_MANAGE (trang quản lý).
  */
-function requirePromoAccess(req: Request, res: Response, next: NextFunction): void {
+async function requirePromoAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
   const role = req.user?.role;
   const allowedRoles = ['ADMIN', 'DEV', 'COORDINATOR', 'SALER', 'SALE_SUPERVISOR', 'HOTLINE'];
-  if (!role || !allowedRoles.includes(role)) {
-    res.status(403).json({ error: 'Không có quyền truy cập.' });
+  if ((role && allowedRoles.includes(role)) || await userHasPermission(req.user, 'PROMO_MANAGE')) {
+    next();
     return;
   }
-  next();
+  res.status(403).json({ error: 'Không có quyền truy cập.' });
 }
 
 /**
@@ -53,7 +43,7 @@ router.get('/', requirePromoAccess, async (req: Request, res: Response): Promise
  * POST /api/promos
  * Tạo mã khuyến mãi mới (Chỉ dành cho Admin/Dev)
  */
-router.post('/', requireAdminOrDev, async (req: Request, res: Response): Promise<void> => {
+router.post('/', requirePromoManage, async (req: Request, res: Response): Promise<void> => {
   try {
     const { code, promoMonths, description, startDate, endDate, applicableModels } = req.body;
 
@@ -106,7 +96,7 @@ router.post('/', requireAdminOrDev, async (req: Request, res: Response): Promise
  * PUT /api/promos/:id
  * Chỉnh sửa mã khuyến mãi (Chỉ dành cho Admin/Dev)
  */
-router.put('/:id', requireAdminOrDev, async (req: Request, res: Response): Promise<void> => {
+router.put('/:id', requirePromoManage, async (req: Request, res: Response): Promise<void> => {
   try {
     const id = req.params.id as string;
     const { code, promoMonths, description, startDate, endDate, applicableModels, isLocked } = req.body;
@@ -167,7 +157,7 @@ router.put('/:id', requireAdminOrDev, async (req: Request, res: Response): Promi
  * PATCH /api/promos/:id/toggle-lock
  * Khóa hoặc mở khóa mã khuyến mãi (Chỉ dành cho Admin/Dev)
  */
-router.patch('/:id/toggle-lock', requireAdminOrDev, async (req: Request, res: Response): Promise<void> => {
+router.patch('/:id/toggle-lock', requirePromoManage, async (req: Request, res: Response): Promise<void> => {
   try {
     const id = req.params.id as string;
 
@@ -198,7 +188,7 @@ router.patch('/:id/toggle-lock', requireAdminOrDev, async (req: Request, res: Re
  * DELETE /api/promos/:id
  * Xóa mã khuyến mãi (Chỉ dành cho Admin/Dev)
  */
-router.delete('/:id', requireAdminOrDev, async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id', requirePromoManage, async (req: Request, res: Response): Promise<void> => {
   try {
     const id = req.params.id as string;
 
