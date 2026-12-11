@@ -3,7 +3,7 @@ import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import logger from '../utils/logger';
-import { requireAuth, requireSerialAccess, requireDev, authorize } from '../middleware/authSession';
+import { requireAuth, requireSerialAccess, requireDev, authorize, requirePermission } from '../middleware/authSession';
 import {
   uploadInvoiceResponse,
   previewDuration,
@@ -104,8 +104,8 @@ router.use(requireAuth);
 
 router.get('/', requireSerialAccess, getSerials);
 router.get('/batches', requireSerialAccess, getBatches);
-router.post('/rollback', requireSerialAccess, rollbackBatch);
-router.post('/import', requireSerialAccess, (req, res, next) => {
+router.post('/rollback', requirePermission('SERIAL_IMPORT_EXCEL'), rollbackBatch);
+router.post('/import', requirePermission('SERIAL_IMPORT_EXCEL'), (req, res, next) => {
   excelUpload.single('file')(req, res, (err) => {
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -118,22 +118,22 @@ router.post('/import', requireSerialAccess, (req, res, next) => {
     next();
   });
 }, importSerials);
-router.get('/import-template', requireSerialAccess, getImportTemplate);
+router.get('/import-template', requirePermission('SERIAL_IMPORT_EXCEL'), getImportTemplate);
 router.get('/models', requireSerialAccess, getMachineModels);
-router.post('/models', requireSerialAccess, createMachineModel);
-router.put('/models/:id', requireSerialAccess, updateMachineModel);
-router.delete('/models/:id', requireSerialAccess, deleteMachineModel);
-router.get('/export', requireSerialAccess, exportSerials);
+router.post('/models', requirePermission('SERIAL_EDIT'), createMachineModel);
+router.put('/models/:id', requirePermission('SERIAL_EDIT'), updateMachineModel);
+router.delete('/models/:id', requirePermission('SERIAL_EDIT'), deleteMachineModel);
+router.get('/export', requirePermission('SERIAL_EXPORT_EXCEL'), exportSerials);
 router.get('/policies', requireSerialAccess, getWarrantyPolicies);
 router.get('/:id', requireSerialAccess, getSerialDetail);
-router.post('/:id/activate', requireSerialAccess, activateSerialDirect);
-router.post('/:id/approve-warranty', requireSerialAccess, approveWarranty);
-router.patch('/:id', requireSerialAccess, updateSerial);
-router.post('/:id/restore', requireSerialAccess, restoreSerial);
+router.post('/:id/activate', requirePermission('SERIAL_EDIT'), activateSerialDirect);
+router.post('/:id/approve-warranty', requirePermission('SERIAL_EDIT'), approveWarranty);
+router.patch('/:id', requirePermission('SERIAL_EDIT'), updateSerial);
+router.post('/:id/restore', requirePermission('SERIAL_EDIT'), restoreSerial);
 
 router.get('/zalo/status', requireSerialAccess, getZaloStatus);
-router.post('/zns-activate', requireSerialAccess, activateZns);
-router.post('/activate-manual', requireSerialAccess, activateManual);
+router.post('/zns-activate', requirePermission('SERIAL_EDIT'), activateZns);
+router.post('/activate-manual', requirePermission('SERIAL_EDIT'), activateManual);
 
 router.post('/zns/test-send', requireDev, testZnsSend);
 router.post('/zns/check-status', requireDev, checkZnsStatus);
