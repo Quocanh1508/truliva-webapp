@@ -15,7 +15,7 @@ import { isSandboxEnvironment, logSandboxBlockedAction } from '../utils/sandboxG
 import { PANCAKE_API_BASE } from '../config/pancake';
 import { normalizeProvince, PANCAKE_PROVINCES } from '../utils/provinces';
 import { sendReportZns, getReportZnsKind, isValidZnsPhone, ReportZnsResult } from '../services/reportZnsService';
-import { checkDynamicPermission } from '../middleware/authSession';
+import { checkDynamicPermission, userHasPermission } from '../middleware/authSession';
 
 export async function createReport(req: Request, res: Response): Promise<void> {
   try {
@@ -1333,10 +1333,9 @@ export async function updateReport(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const isAdminOrCoordinator = req.user!.role === 'ADMIN' || req.user!.role === 'COORDINATOR' || req.user!.role === 'DEV';
     const isOwner = existingReport.ktvUserId === req.user!.id;
 
-    if (!isAdminOrCoordinator && !isOwner) {
+    if (!isOwner && !(await userHasPermission(req.user, 'REPORT_EDIT_DELETE'))) {
       res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa báo cáo này' });
       return;
     }
@@ -1778,12 +1777,6 @@ export async function deleteReport(req: Request, res: Response): Promise<void> {
 
 export async function approveReport(req: Request, res: Response): Promise<void> {
   try {
-    const { role } = req.user!;
-    if (role !== 'ADMIN' && role !== 'DEV' && role !== 'COORDINATOR') {
-      res.status(403).json({ error: 'Bạn không có quyền thực hiện hành động này' });
-      return;
-    }
-
     const reportId = req.params.id as string;
 
     const report = await prisma.serviceReport.findUnique({
@@ -2165,12 +2158,6 @@ export async function approveReport(req: Request, res: Response): Promise<void> 
 
 export async function rejectReport(req: Request, res: Response): Promise<void> {
   try {
-    const { role } = req.user!;
-    if (role !== 'ADMIN' && role !== 'DEV' && role !== 'COORDINATOR') {
-      res.status(403).json({ error: 'Bạn không có quyền thực hiện hành động này' });
-      return;
-    }
-
     const { rejectReason } = req.body;
     if (!rejectReason || !rejectReason.trim()) {
       res.status(400).json({ error: 'Vui lòng cung cấp lý do từ chối' });
