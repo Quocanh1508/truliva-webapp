@@ -5,7 +5,7 @@ import { DEFAULT_GEMINI_MODEL, DEFAULT_TURN_BUDGET_MS, generateAgentReply } from
 import { runInputGuardrail } from './inputGuardrail';
 import { routeIntent } from './intentRouter';
 import { defaultMemoryManager, MemoryManager } from './memoryManager';
-import { buildFallbackReply, sanitizeAgentOutput } from './outputFallback';
+import { buildFallbackReply, sanitizeAgentOutput, splitAgentReplyIntoMessages } from './outputFallback';
 import { buildSystemInstruction, loadAgentConfig } from './promptBuilder';
 import { ToolExecutor } from './toolExecutor';
 import { lookupCatalog } from './tools/catalogTool';
@@ -142,6 +142,7 @@ export async function runAgentTurn(
     });
     return {
       reply: '',
+      replies: [],
       sessionId: input.sessionId || null,
       retrievedChunks: [],
       tokens: { ...ZERO_TOKENS },
@@ -185,6 +186,7 @@ export async function runAgentTurn(
 
     return {
       reply: blockedReply,
+      replies: splitAgentReplyIntoMessages(blockedReply),
       sessionId,
       retrievedChunks: [],
       tokens: { ...ZERO_TOKENS },
@@ -341,13 +343,16 @@ export async function runAgentTurn(
   );
 
   let finalReply = '';
+  let finalReplies: string[] = [];
   let usedFallbackReply = false;
   let fallbackReason: string | undefined;
 
   if (llmRes.ok && llmRes.replyText) {
     const sanitized = sanitizeAgentOutput(llmRes.replyText, state.turnCount);
-    if (sanitized) {
-      finalReply = sanitized;
+    const splitBubbles = splitAgentReplyIntoMessages(sanitized);
+    if (splitBubbles.length > 0) {
+      finalReplies = splitBubbles;
+      finalReply = splitBubbles.join('\n\n');
       memoryManager.commitCompletedTurn(
         input.sessionKey,
         input.channel,
@@ -364,6 +369,7 @@ export async function runAgentTurn(
         reason: fallbackReason,
         hotline: config.hotline,
       });
+      finalReplies = splitAgentReplyIntoMessages(finalReply);
     }
   } else {
     usedFallbackReply = true;
@@ -373,6 +379,7 @@ export async function runAgentTurn(
       reason: fallbackReason,
       hotline: config.hotline,
     });
+    finalReplies = splitAgentReplyIntoMessages(finalReply);
   }
 
   const totalLatencyMs = Date.now() - turnStart;
@@ -392,6 +399,7 @@ export async function runAgentTurn(
 
   return {
     reply: finalReply,
+    replies: finalReplies,
     sessionId,
     retrievedChunks,
     tokens: llmRes.usage,
