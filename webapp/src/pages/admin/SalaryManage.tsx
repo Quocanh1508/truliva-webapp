@@ -107,6 +107,9 @@ export default function SalaryManage() {
   const { user } = useAuth();
   const { hasPermission } = usePermission();
   const isAdmin = user?.role === 'ADMIN' || hasPermission('SALARY_UPDATE_COST');
+  const canExportSalary = hasPermission('SALARY_EXPORT_EXCEL');
+  const canLockSalary = hasPermission('SALARY_LOCK_MONTH');
+  const canAddCustomCase = hasPermission('SALARY_ADD_CUSTOM_CASE');
 
   // Generate last 12 months for selector
   const generateMonths = () => {
@@ -1818,6 +1821,7 @@ export default function SalaryManage() {
             </button>
             
             {/* Split / Dropdown Excel Export Button (Mặc định: Tất cả trừ Ma trận đơn giá, cho phép chọn 1, 2, 3 hay 4 sheet) */}
+            {canExportSalary && (
             <div className="relative inline-flex items-center shadow-sm rounded-lg" ref={exportDropdownRef}>
               <button
                 type="button"
@@ -1981,6 +1985,7 @@ export default function SalaryManage() {
                 </div>
               )}
             </div>
+            )}
 
             {isAdmin && !isMonthLocked && (
               <>
@@ -1993,6 +1998,7 @@ export default function SalaryManage() {
                   {saving ? 'Đang lưu...' : 'Lưu nháp'}
                 </button>
                 
+                {canLockSalary && (
                 <button
                   onClick={handleLockSalary}
                   disabled={loading || salaries.length === 0}
@@ -2001,6 +2007,7 @@ export default function SalaryManage() {
                   <Lock className="h-4 w-4" />
                   Chốt thù lao
                 </button>
+                )}
               </>
             )}
           </div>
@@ -3144,7 +3151,7 @@ export default function SalaryManage() {
             <div className="text-xs text-gray-600 font-medium">
               Hiển thị <strong className="text-blue-900 font-bold">{filteredCases.length}</strong> ca dịch vụ chi tiết trong tháng {selectedMonth}
             </div>
-            {isAdmin && !isMonthLocked && (
+            {canAddCustomCase && !isMonthLocked && (
               <button
                 onClick={() => setShowAddCaseModal(true)}
                 className="px-3.5 py-2 bg-[#1B3A6B] hover:bg-[#152e55] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition shadow-sm cursor-pointer self-start sm:self-auto min-h-[38px]"
