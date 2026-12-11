@@ -222,6 +222,12 @@ export async function checkDynamicPermission(role: string, featureKey: string, g
   return getDefaultPermission(role as UserRole, featureKey);
 }
 
+/** Kiểm tra quyền giữa handler (vd. chỉ nhánh hủy đơn). Gõ sai key thì ném lỗi, không âm thầm từ chối. */
+export async function userHasPermission(user: Request['user'], featureKey: string): Promise<boolean> {
+  if (!FEATURE_BY_KEY[featureKey]) throw new Error(`userHasPermission: key không tồn tại: ${featureKey}`);
+  return !!user && checkDynamicPermission(user.role, featureKey, user.group, user.id);
+}
+
 /** Cho qua nếu user có ÍT NHẤT MỘT trong các quyền được liệt kê. */
 export function requirePermission(...featureKeys: string[]) {
   // Gõ sai key thì quyền luôn bị từ chối âm thầm: báo lỗi ngay lúc khởi động thay vì vậy
@@ -256,22 +262,6 @@ export function requireCoordinatorOrAdmin(req: Request, res: Response, next: Nex
     return;
   }
   next();
-}
-
-/**
- * Middleware kiểm tra quyền xem Dashboard.
- */
-export function requireDashboardAccess(req: Request, res: Response, next: NextFunction): void {
-  const role = req.user?.role;
-  if (
-    role === 'ADMIN' ||
-    role === 'DEV' ||
-    (role === 'STAFF' && req.user?.group === 'Service')
-  ) {
-    next();
-  } else {
-    res.status(403).json({ error: 'Không có quyền truy cập' });
-  }
 }
 
 /**
