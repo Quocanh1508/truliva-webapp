@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth, requireCoordinatorOrAdmin, requirePermission } from '../middleware/authSession';
+import { requireAuth, requirePermission } from '../middleware/authSession';
 import {
   getOrders,
   createManualOrder,
@@ -26,7 +26,7 @@ router.use(requireAuth);
 
 // Static / Specific sub-path routes (MUST come before /:id)
 router.get('/', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getOrders);
-router.post('/', createManualOrder);
+router.post('/', requirePermission('ORDER_CREATE'), createManualOrder);
 router.get('/export', requirePermission('ORDER_EXPORT_EXCEL'), exportOrdersExcel);
 router.get('/filter-options', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getFilterOptions);
 router.get('/filters-data', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getFilterOptions);
@@ -40,9 +40,9 @@ router.post('/smart-suggest', requirePermission('ORDER_SMART_SUGGEST_KTV', 'ORDE
     res.status(500).json({ error: 'Lỗi gợi ý KTV thông minh' });
   }
 });
-router.post('/sync', syncOrders);
-router.patch('/bulk/assign', bulkAssignOrders);
-router.patch('/bulk/cancel', bulkCancelOrders);
+router.post('/sync', requirePermission('ORDER_SYNC_PANCAKE'), syncOrders);
+router.patch('/bulk/assign', requirePermission('ORDER_ASSIGN_KTV'), bulkAssignOrders);
+router.patch('/bulk/cancel', requirePermission('ORDER_CANCEL'), bulkCancelOrders);
 
 // Parametric routes
 router.get('/:id', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getOrderById);
@@ -52,6 +52,6 @@ router.post('/:id/reschedule', rescheduleOrder);
 router.put('/:id', updateOrder);
 router.patch('/:id', updateOrder);
 router.patch('/:id/customer-override', requirePermission('ORDER_OVERRIDE_MASKED_CUSTOMER'), overrideMaskedCustomer);
-router.post('/:id/sync', syncSingleOrder);
+router.post('/:id/sync', requirePermission('ORDER_SYNC_SINGLE'), syncSingleOrder);
 
 export default router;
