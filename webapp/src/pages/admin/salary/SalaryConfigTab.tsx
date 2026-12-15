@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Save, Download, History, Search, Plus, Trash2, RotateCcw, Loader2, Users, Building2, Sliders, AlertTriangle } from 'lucide-react';
 import { fetchApi } from '../../../api/client';
 import { useConfirm } from '../../../context/ConfirmContext';
+import StationTariffSelect, { buildTariffGroups } from './StationTariffSelect';
 
 // Cấu hình lương theo phiên bản (backend: src/services/salaryConfig.ts). Logic tra giá ở resolve() phải khớp resolveKtv().
 
@@ -178,6 +179,18 @@ export default function SalaryConfigTab({ initialMonth, onSaved }: { initialMont
     return m;
   }, [config]);
 
+  const tariffData = useMemo(() => {
+    if (!config) {
+      return {
+        groups: [],
+        zeroGroups: [],
+        stationById: new Map(),
+        summaryById: new Map(),
+      };
+    }
+    return buildTariffGroups(config.stations, assignedCount, config.defaults);
+  }, [config, assignedCount]);
+
   const rows = useMemo(() => {
     if (!config) return [];
     const q = search.trim().toLowerCase();
@@ -343,10 +356,18 @@ export default function SalaryConfigTab({ initialMonth, onSaved }: { initialMont
                         <input type="checkbox" checked={prof.isOfficial} onChange={e => setProfile(u.id, { isOfficial: e.target.checked })} />
                       </td>
                       <td className={td}>
-                        <select className="border border-gray-200 rounded px-1 py-1 text-xs max-w-[160px]" value={prof.stationId || ''} onChange={e => setProfile(u.id, { stationId: e.target.value || null })}>
-                          <option value="">— Không —</option>
-                          {config.stations.map(s => <option key={s.id} value={s.id}>{s.name}{s.contactName ? ` · ${s.contactName}` : ''}</option>)}
-                        </select>
+                        <StationTariffSelect
+                          value={prof.stationId}
+                          stations={config.stations}
+                          groups={tariffData.groups}
+                          zeroGroups={tariffData.zeroGroups}
+                          stationById={tariffData.stationById}
+                          summaryById={tariffData.summaryById}
+                          assignedCount={assignedCount}
+                          ktvStationHint={u.techStation?.name}
+                          ktvName={u.fullName}
+                          onChange={stationId => setProfile(u.id, { stationId })}
+                        />
                       </td>
                       {RATE_TYPES.map(([t]) => (
                         <td key={t} className={td}><NumCell value={prof.rates[t]} inherited={r.rates[t]} onChange={v => setProfileRate(u.id, t, v)} /></td>
