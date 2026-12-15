@@ -16,6 +16,7 @@ import { PANCAKE_API_BASE } from '../config/pancake';
 import { normalizeProvince, PANCAKE_PROVINCES } from '../utils/provinces';
 import { sendReportZns, getReportZnsKind, isValidZnsPhone, ReportZnsResult } from '../services/reportZnsService';
 import { checkDynamicPermission, userHasPermission } from '../middleware/authSession';
+import { normalizePhone } from '../services/zaloMiniAppService';
 
 export async function createReport(req: Request, res: Response): Promise<void> {
   try {
@@ -50,7 +51,9 @@ export async function createReport(req: Request, res: Response): Promise<void> {
       znsPhone,
     } = req.body;
 
-    if (!customerName || !customerPhone) {
+    const normalizedCustomerPhone = customerPhone ? (normalizePhone(String(customerPhone)) || String(customerPhone).trim()) : '';
+
+    if (!customerName || !normalizedCustomerPhone) {
       res.status(400).json({ error: 'Vui lòng điền đầy đủ thông tin bắt buộc' });
       return;
     }
@@ -239,7 +242,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
       }
     }
 
-    const cleanZnsPhone = znsPhone ? String(znsPhone).trim() : '';
+    const cleanZnsPhone = znsPhone ? (normalizePhone(String(znsPhone)) || String(znsPhone).trim()) : '';
     if (cleanZnsPhone && !isValidZnsPhone(cleanZnsPhone)) {
       res.status(400).json({ error: `Số Zalo nhận tin "${cleanZnsPhone}" không hợp lệ. Vui lòng kiểm tra lại.` });
       return;
@@ -251,7 +254,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
         ktvUserId: targetKtvUserId,
         reportedById,
         customerName,
-        customerPhone,
+        customerPhone: normalizedCustomerPhone,
         province: (province ? (normalizeProvince(province) || province) : 'N/A'),
         products: finalProducts,
         serviceType: serviceType || 'N/A',
@@ -303,7 +306,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
           await activateSerialWarranty(
             report.serialNumber,
             orderId || null,
-            { customerName, customerPhone, address, province },
+            { customerName, customerPhone: normalizedCustomerPhone, address, province },
             'KTV',
             'Đã kích hoạt'
           );
@@ -311,7 +314,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
           await syncSerialFromReport(
             report.serialNumber,
             orderId || null,
-            { customerName, customerPhone, address, province }
+            { customerName, customerPhone: normalizedCustomerPhone, address, province }
           );
         }
       } catch (serialErr: any) {
@@ -377,7 +380,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
               adminStatus: 'chờ duyệt',
               serviceType: serviceType || undefined,
               billFullName: customerName || undefined,
-              billPhoneNumber: customerPhone || undefined,
+              billPhoneNumber: normalizedCustomerPhone || undefined,
               shippingAddress: updatedShippingAddress,
               totalPrice: newTotalPrice,
               totalQuantity: newTotalQuantity,
@@ -565,7 +568,7 @@ export async function createReport(req: Request, res: Response): Promise<void> {
               adminStatus: 'hoàn thành',
               serviceType: serviceType || undefined,
               billFullName: customerName || undefined,
-              billPhoneNumber: customerPhone || undefined,
+              billPhoneNumber: normalizedCustomerPhone || undefined,
               shippingAddress: updatedShippingAddress,
               pancakeSyncStatus: syncStatus,
               totalPrice: newTotalPrice,
@@ -1452,7 +1455,7 @@ export async function updateReport(req: Request, res: Response): Promise<void> {
     if (notes !== undefined) updateData.notes = notes;
 
     if (customerName !== undefined) updateData.customerName = customerName;
-    if (customerPhone !== undefined) updateData.customerPhone = customerPhone;
+    if (customerPhone !== undefined) updateData.customerPhone = customerPhone ? (normalizePhone(String(customerPhone)) || String(customerPhone).trim()) : '';
     if (province !== undefined) updateData.province = province ? (normalizeProvince(province) || province) : '';
     if (address !== undefined) updateData.address = address;
     if (finalProducts !== undefined) updateData.products = finalProducts;

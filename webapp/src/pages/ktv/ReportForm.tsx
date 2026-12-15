@@ -4,8 +4,8 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { fetchApi, getOrders, getFiltersData, getOrderDetails } from '../../api/client';
 import LabeledImageUploader from '../../components/LabeledImageUploader';
 import { useAuth } from '../../context/AuthContext';
-import { isValidPhone, PHONE_ERROR_MSG } from '../../utils/phone';
-import { CheckCircle, ChevronLeft, Send, AlertCircle, Camera, Loader2, ChevronDown, X, ShieldCheck, Clock } from 'lucide-react';
+import { isValidPhone, normalizePhone, formatPhoneInput, PHONE_ERROR_MSG } from '../../utils/phone';
+import { CheckCircle, ChevronLeft, Send, AlertCircle, Camera, Loader2, ChevronDown, X, ShieldCheck, Clock, Pencil } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { enqueueReport } from '../../utils/offlineStorage';
 import CategoryTreeSelect from '../../components/CategoryTreeSelect';
@@ -62,6 +62,7 @@ export default function ReportForm() {
   // ── Step 1: Thông tin chung ──
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [isEditingPhoneStep3, setIsEditingPhoneStep3] = useState(false);
   const [address, setAddress] = useState('');
   const [province, setProvince] = useState('');
   const [workType, setWorkType] = useState('');
@@ -183,7 +184,7 @@ export default function ReportForm() {
 
         // Prefill states
         setCustomerName(report.customerName || '');
-        setCustomerPhone(report.customerPhone || '');
+        setCustomerPhone(normalizePhone(report.customerPhone || '') || report.customerPhone || '');
         setAddress(report.address || '');
         setProvince(report.province || '');
         setWorkType(report.workType || '');
@@ -537,7 +538,8 @@ export default function ReportForm() {
 
   const prefillOrderInfo = (order: any) => {
     setCustomerName(order.billFullName || order.customer?.fullName || '');
-    setCustomerPhone(order.billPhoneNumber || order.customer?.phoneNumber || '');
+    const rawPhone = order.billPhoneNumber || order.customer?.phoneNumber || '';
+    setCustomerPhone(normalizePhone(rawPhone) || rawPhone);
     const rawProv = order.shippingAddress?.province_name || order.customer?.provinceName || '';
     setProvince(normalizeProvince(rawProv) || rawProv);
     const fullAddr = order.shippingAddress?.full_address || order.customer?.fullAddress || '';
@@ -670,14 +672,15 @@ export default function ReportForm() {
 
   // KTV xác nhận số Zalo → nộp báo cáo kèm znsPhone. Server tự gửi tin (hoặc chờ duyệt rồi mới gửi).
   const handleSendZns = async () => {
-    if (!isValidPhone(znsPhone)) {
+    const cleanZns = normalizePhone(znsPhone);
+    if (!isValidPhone(cleanZns)) {
       alert(PHONE_ERROR_MSG);
       return;
     }
     if (!pendingPayload) return;
     setZnsSending(true);
     try {
-      const result = await saveReport({ ...pendingPayload, znsPhone: znsPhone.trim() });
+      const result = await saveReport({ ...pendingPayload, znsPhone: cleanZns });
       if (result.offline) {
         setZnsResult({
           status: 'OFFLINE',
@@ -793,9 +796,14 @@ export default function ReportForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      if (!isValidPhone(customerPhone)) {
+      const cleanCustomerPhone = normalizePhone(customerPhone);
+      if (!isValidPhone(cleanCustomerPhone)) {
+        setIsEditingPhoneStep3(true);
         alert(PHONE_ERROR_MSG);
         return;
+      }
+      if (cleanCustomerPhone !== customerPhone) {
+        setCustomerPhone(cleanCustomerPhone);
       }
       setError('');
       setLoading(true);
@@ -830,7 +838,7 @@ export default function ReportForm() {
 
       const payload = {
         customerName,
-        customerPhone,
+        customerPhone: cleanCustomerPhone,
         province,
         address,
         products: legacyProducts,
@@ -1099,8 +1107,25 @@ export default function ReportForm() {
                 </div>
 
                 <div>
-                  <span style={{ color: '#64748b', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 600 }}>Số điện thoại</span>
-                  <strong style={{ color: '#0f172a' }}>{customerPhone || 'N/A'}</strong>
+                  <span style={{ color: '#64748b', display: 'block', fontSize: '11px', textTransform: 'uppercase', fontWeight: 600, marginBottom: '4px' }}>Số điện thoại *</span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={15}
+                    placeholder="Nhập 10 số (VD: 0912345678)"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(formatPhoneInput(e.target.value))}
+                    className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold text-slate-900 bg-white outline-none transition-all min-h-[42px] ${
+                      customerPhone && !isValidPhone(customerPhone)
+                        ? 'border-amber-400 ring-1 ring-amber-300 bg-amber-50/40'
+                        : 'border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100'
+                    }`}
+                  />
+                  {(!customerPhone || !isValidPhone(customerPhone)) && (
+                    <span className="block text-[11px] text-amber-600 mt-1 font-medium">
+                      Nhập đúng 10 chữ số (tự động đổi +84 thành 0)
+                    </span>
+                  )}
                 </div>
               </div>
             )}
@@ -1434,7 +1459,7 @@ export default function ReportForm() {
                   type="button"
                   className="btn btn-primary w-full mt-6"
                   onClick={() => setStep(2)}
-                  disabled={!selectedOrderId || !customerName || !customerPhone || !workType || !canProceedStep1()}
+                  disabled={!selectedOrderId || !customerName || !isValidPhone(customerPhone) || !workType || !canProceedStep1()}
                 >
                   Tiếp tục
                 </button>
@@ -1505,7 +1530,50 @@ export default function ReportForm() {
                 <span className="text-gray-500">Khách hàng:</span>
                 <span className="font-medium">{customerName}</span>
                 <span className="text-gray-500">SĐT:</span>
-                <span className="font-medium">{customerPhone}</span>
+                <div className="font-medium">
+                  {isEditingPhoneStep3 || !isValidPhone(customerPhone) ? (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={15}
+                          placeholder="0912345678"
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(formatPhoneInput(e.target.value))}
+                          className={`w-full px-2.5 py-1.5 rounded-lg border text-sm font-semibold text-slate-900 bg-white outline-none ${
+                            !isValidPhone(customerPhone)
+                              ? 'border-amber-400 bg-amber-50/40'
+                              : 'border-blue-400'
+                          }`}
+                        />
+                        {isValidPhone(customerPhone) && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingPhoneStep3(false)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#1B3A6B] text-white text-xs font-semibold shrink-0"
+                          >
+                            Xong
+                          </button>
+                        )}
+                      </div>
+                      {!isValidPhone(customerPhone) && (
+                        <span className="text-[11px] text-amber-600">Nhập đúng 10 chữ số (VD: 0912345678)</span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span>{customerPhone}</span>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingPhoneStep3(true)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:text-[#1B3A6B] px-1.5 py-0.5 rounded-md hover:bg-blue-50 transition-colors"
+                      >
+                        <Pencil size={12} /> Sửa
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <span className="text-gray-500">Địa chỉ:</span>
                 <span className="font-medium">{address}, {province}</span>
                 <span className="text-gray-500">Loại công việc:</span>
@@ -1736,7 +1804,7 @@ export default function ReportForm() {
                         type="tel" 
                         className="form-input w-full font-semibold text-sm tracking-wider px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
                         value={znsPhone}
-                        onChange={(e) => setZnsPhone(e.target.value)}
+                        onChange={(e) => setZnsPhone(formatPhoneInput(e.target.value))}
                         placeholder="Nhập số điện thoại nhận Zalo..."
                       />
                       <p className="text-[10px] text-gray-400 leading-relaxed mt-1">

@@ -10,7 +10,7 @@ import ProductTreeSelect from '../../components/ProductTreeSelect';
 import { formatOrderId } from '../../utils/text';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/PermissionContext';
-import { isValidPhone, PHONE_ERROR_MSG } from '../../utils/phone';
+import { isValidPhone, normalizePhone, formatPhoneInput, PHONE_ERROR_MSG } from '../../utils/phone';
 import ProvinceSelect from '../../components/ProvinceSelect';
 import { isValidProvince, normalizeProvince } from '../../utils/provinces';
 import { useStickyTableHeader } from '../../hooks/useStickyTableHeader';
@@ -846,7 +846,7 @@ export default function OrderList() {
 
     setNewOrderForm({
       customerName: order.billFullName || '',
-      customerPhone: order.billPhoneNumber || '',
+      customerPhone: normalizePhone(order.billPhoneNumber || '') || order.billPhoneNumber || '',
       address: order.shippingAddress?.full_address || order.customer?.fullAddress || '',
       province: (() => {
         const rawP = order.shippingAddress?.province_name || order.customer?.provinceName || '';
@@ -5379,7 +5379,7 @@ export default function OrderList() {
                     <input
                       type="text"
                       required
-                      maxLength={10}
+                      maxLength={15}
                       className={`w-full border rounded p-2 text-sm outline-none focus:border-blue-500 text-gray-800 bg-white ${
                         newOrderForm.customerPhone && !/^0\d{9}$/.test(newOrderForm.customerPhone)
                           ? 'border-amber-300 bg-amber-50/20'
@@ -5388,7 +5388,7 @@ export default function OrderList() {
                       placeholder="Nhập 10 số (bắt đầu bằng 0)..."
                       value={newOrderForm.customerPhone}
                       onChange={e => {
-                        const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        const digits = formatPhoneInput(e.target.value);
                         setNewOrderForm(prev => ({ ...prev, customerPhone: digits }));
                         if (!/^0\d{9}$/.test(digits)) {
                           setCustomerSuggestions([]);

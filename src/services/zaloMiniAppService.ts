@@ -17,11 +17,13 @@ export interface ZaloAuthResult {
 }
 
 /**
- * Chuẩn hóa số điện thoại Zalo (VD: 84915185982 -> 0915185982)
+ * Chuẩn hóa số điện thoại Zalo / VN (VD: +84915185982, 84915185982, +840915185982 -> 0915185982)
  */
 export function normalizePhone(phone: string): string {
-  let cleaned = phone.replace(/[^0-9]/g, '');
-  if (cleaned.startsWith('84') && cleaned.length >= 11) {
+  let cleaned = String(phone || '').replace(/[^0-9]/g, '');
+  if (cleaned.startsWith('840') && cleaned.length === 12) {
+    cleaned = '0' + cleaned.substring(3);
+  } else if (cleaned.startsWith('84') && cleaned.length >= 11) {
     cleaned = '0' + cleaned.substring(2);
   }
   return cleaned;
