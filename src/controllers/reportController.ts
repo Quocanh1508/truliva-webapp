@@ -66,6 +66,27 @@ export async function createReport(req: Request, res: Response): Promise<void> {
     const userRole = req.user!.role;
     const isKtv = userRole === 'KTV';
 
+    // Nếu tài khoản chỉ có quyền ORDER_COMPLETE_OWN (không có REPORT_CREATE / ORDER_COMPLETE_MANUAL)
+    // thì bắt buộc chỉ được báo cáo hoàn thành các ca do chính mình tạo ra.
+    const canReportAny =
+      (await userHasPermission(req.user, 'REPORT_CREATE')) ||
+      (await userHasPermission(req.user, 'ORDER_COMPLETE_MANUAL'));
+    if (!canReportAny) {
+      const targetOrderForOwnership = await prisma.order.findUnique({
+        where: { id: orderId },
+        select: { id: true, rawData: true }
+      });
+      if (!targetOrderForOwnership) {
+        res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+        return;
+      }
+      const creatorId = (targetOrderForOwnership.rawData as any)?.creator?.id;
+      if (!creatorId || creatorId !== req.user!.id) {
+        res.status(403).json({ error: 'Bạn chỉ được phép báo cáo hoàn thành các ca do chính bạn tạo.' });
+        return;
+      }
+    }
+
     let resolvedMainStationId = mainStationId || null;
 
     if (!resolvedMainStationId) {

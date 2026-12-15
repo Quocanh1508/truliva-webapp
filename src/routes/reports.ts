@@ -20,8 +20,8 @@ const router = Router();
 
 router.use(requireAuth);
 
-// KTV nộp báo cáo (REPORT_CREATE) hoặc văn phòng báo hoàn thành ca qua cùng form (ORDER_COMPLETE_MANUAL)
-router.post('/', requirePermission('REPORT_CREATE', 'ORDER_COMPLETE_MANUAL'), createReport);
+// KTV nộp báo cáo (REPORT_CREATE), văn phòng báo hoàn thành ca (ORDER_COMPLETE_MANUAL), hoặc báo hoàn thành ca do chính mình tạo (ORDER_COMPLETE_OWN)
+router.post('/', requirePermission('REPORT_CREATE', 'ORDER_COMPLETE_MANUAL', 'ORDER_COMPLETE_OWN'), createReport);
 router.get('/', requirePermission('REPORT_VIEW', 'REPORT_CREATE'), getReports);
 router.get('/my-stats', requirePermission('REPORT_CREATE', 'ORDER_VIEW'), getMyStats);
 router.get('/filter-options', requirePermission('REPORT_VIEW'), getFilterOptions);

@@ -2076,8 +2076,15 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
 
     const statusPermission = statusChangePermission(oldOrder.adminStatus, adminStatus);
     if (statusPermission && !(await userHasPermission(req.user, statusPermission))) {
-      res.status(403).json({ error: 'Tài khoản của bạn không có quyền thực hiện thao tác này' });
-      return;
+      const isOwnCompleteAllowed =
+        statusPermission === 'ORDER_COMPLETE_MANUAL' &&
+        Boolean(req.user?.id) &&
+        (oldOrder.rawData as any)?.creator?.id === req.user?.id &&
+        (await userHasPermission(req.user, 'ORDER_COMPLETE_OWN'));
+      if (!isOwnCompleteAllowed) {
+        res.status(403).json({ error: 'Tài khoản của bạn không có quyền thực hiện thao tác này' });
+        return;
+      }
     }
 
     // Kiểm tra phân quyền chỉnh sửa cho đơn hàng tự tạo (manual order): có quyền hoặc là người tạo

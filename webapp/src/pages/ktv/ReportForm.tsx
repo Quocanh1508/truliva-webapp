@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { fetchApi, getOrders, getFiltersData, getOrderDetails } from '../../api/client';
 import LabeledImageUploader from '../../components/LabeledImageUploader';
 import { useAuth } from '../../context/AuthContext';
+import { usePermission } from '../../context/PermissionContext';
 import { isValidPhone, normalizePhone, formatPhoneInput, PHONE_ERROR_MSG } from '../../utils/phone';
 import { CheckCircle, ChevronLeft, Send, AlertCircle, Camera, Loader2, ChevronDown, X, ShieldCheck, Clock, Pencil } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
@@ -47,6 +48,12 @@ export default function ReportForm() {
   const [error, setError] = useState('');
 
   const { user } = useAuth();
+  const { hasPermission } = usePermission();
+  const isOwnCompleteOnly =
+    user?.role !== 'KTV' &&
+    !hasPermission('REPORT_CREATE') &&
+    !hasPermission('ORDER_COMPLETE_MANUAL') &&
+    hasPermission('ORDER_COMPLETE_OWN');
   const isKtv = user?.role === 'KTV';
   const reportsRedirectPath = isKtv ? '/ktv/my-reports' : '/admin/orders';
   const jobsRedirectPath = isKtv ? '/ktv/my-orders' : '/admin/orders';
@@ -453,6 +460,9 @@ export default function ReportForm() {
     getOrders({ limit: 50, sortBy: 'createdAt', sortOrder: 'desc' })
       .then(res => {
         let list = res.orders;
+        if (isOwnCompleteOnly && user?.id) {
+          list = list.filter((o: any) => o?.rawData?.creator?.id === user.id);
+        }
 
         if (editReportId) {
           setOrders(prevOrders => {
@@ -469,6 +479,11 @@ export default function ReportForm() {
 
         const stateOrder = location.state?.order;
         if (stateOrder) {
+          if (isOwnCompleteOnly && user?.id && stateOrder?.rawData?.creator?.id !== user.id) {
+            setError('Bạn chỉ được phép báo cáo hoàn thành các ca do chính bạn tạo.');
+            setOrders(list);
+            return;
+          }
           if (!list.some((o: any) => o.id === stateOrder.id)) {
             list = [stateOrder, ...list];
           }
@@ -496,6 +511,9 @@ export default function ReportForm() {
           try {
             const parsed = JSON.parse(cached);
             let list = parsed.orders || [];
+            if (isOwnCompleteOnly && user?.id) {
+              list = list.filter((o: any) => o?.rawData?.creator?.id === user.id);
+            }
 
             if (editReportId) {
               setOrders(prevOrders => {
@@ -534,7 +552,7 @@ export default function ReportForm() {
           }
         }
       });
-  }, [location.state, editReportId]);
+  }, [location.state, editReportId, isOwnCompleteOnly, user?.id]);
 
   const prefillOrderInfo = (order: any) => {
     setCustomerName(order.billFullName || order.customer?.fullName || '');

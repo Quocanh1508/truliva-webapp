@@ -219,6 +219,10 @@ export default function OrderList() {
   const canReopenOrder = hasPermission('ORDER_REOPEN');
   const canSyncSingle = hasPermission('ORDER_SYNC_SINGLE');
   const canCompleteManual = hasPermission('ORDER_COMPLETE_MANUAL');
+  const canCompleteOwn = hasPermission('ORDER_COMPLETE_OWN');
+  const canCompleteOrder = (order: any) =>
+    canCompleteManual ||
+    (canCompleteOwn && Boolean(currentUser?.id) && order?.rawData?.creator?.id === currentUser?.id);
   const navigate = useNavigate();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -3770,7 +3774,7 @@ export default function OrderList() {
                             <button onClick={() => openAssignModal(order)} className={`${actionBtn} flex-1 whitespace-nowrap bg-blue-600 border-blue-600 text-white`}>
                               <UserPlus size={16} /> Phân công
                             </button>
-                            {!isClosed && canCompleteManual && (
+                            {!isClosed && canCompleteOrder(order) && (
                               <button onClick={() => navigate('/ktv/report', { state: { order } })} className={`${actionBtn} flex-1 whitespace-nowrap bg-emerald-50 border-emerald-200 text-emerald-700`}>
                                 <ClipboardCheck size={16} /> Báo cáo
                               </button>
@@ -4175,8 +4179,8 @@ export default function OrderList() {
                           </button>
                         )}
 
-                        {/* Báo cáo hoàn thành ca (dành cho saler, coordinator và admin cho các ca tự tạo và các ca link từ POS) */}
-                        {canCompleteManual && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
+                        {/* Báo cáo hoàn thành ca (dành cho tài khoản có ORDER_COMPLETE_MANUAL hoặc ORDER_COMPLETE_OWN trên ca do mình tạo) */}
+                        {canCompleteOrder(order) && order.adminStatus !== 'hoàn thành' && order.adminStatus !== 'hủy đơn' && (
                           <button
                             onClick={() => navigate('/ktv/report', { state: { order } })}
                             className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded border border-transparent hover:border-emerald-100 transition-colors"

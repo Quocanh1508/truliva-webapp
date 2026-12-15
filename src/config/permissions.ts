@@ -162,6 +162,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     addedAt: 'v1.0'
   },
   {
+    key: 'ORDER_COMPLETE_OWN',
+    module: 'orders',
+    name: 'Báo hoàn thành ca do mình tạo',
+    description: 'Chỉ cho phép báo cáo hoàn thành các ca dịch vụ do chính tài khoản này tạo ra',
+    defaultRoles: ['ADMIN', 'DEV'],
+    addedAt: '2026-12-15'
+  },
+  {
     key: 'ORDER_EXPORT_EXCEL',
     module: 'orders',
     name: 'Xuất Excel danh sách đơn hàng',
