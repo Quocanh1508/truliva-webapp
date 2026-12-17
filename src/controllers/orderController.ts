@@ -3355,4 +3355,196 @@ export async function overrideMaskedCustomer(req: Request, res: Response): Promi
   }
 }
 
+const IOT_CHECK_WINDOW_MS = 48 * 60 * 60 * 1000; // 48 giờ nghiệm thu sau khi đóng ca
+
+function normalizePhoneDigits(phone?: string | null): string {
+  if (!phone) return '';
+  let digits = String(phone).replace(/[^0-9]/g, '');
+  if (digits.startsWith('840') && digits.length === 12) digits = '0' + digits.substring(3);
+  else if (digits.startsWith('84') && digits.length >= 11) digits = '0' + digits.substring(2);
+  return digits;
+}
+
+/**
+ * GET /api/orders/:id/iot-activation-status?serialNumber=...
+ * Kiểm tra trạng thái kích hoạt chip IoT theo phạm vi tối thiểu (Least Privilege) cho KTV.
+ * - KTV chỉ được kiểm tra đúng ca mình được phân công / đã báo cáo (và tối đa 48h sau khi hoàn thành/hủy).
+ * - Chặn kiểm tra số serial thuộc khách hàng khác (không rò rỉ trạng thái nhà người khác).
+ * - Không trả về IP, SSID, MAC hay dữ liệu cá nhân khách hàng.
+ */
+export async function getOrderIotActivationStatus(req: Request, res: Response): Promise<void> {
+  try {
+    const orderId = String(req.params.id || '').trim();
+    const rawSerial = String(req.query.serialNumber || '').trim();
+    const cleanSerial = rawSerial.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase();
+
+    if (!orderId) {
+      res.status(400).json({ error: 'Thiếu mã đơn hàng' });
+      return;
+    }
+    if (!cleanSerial || cleanSerial === 'XXXXX' || cleanSerial.length < 3) {
+      res.json({
+        success: true,
+        state: 'not_applicable',
+        isOnline: false,
+        uartOk: null,
+        hasTelemetry: false,
+        rssiLevel: null,
+        lastSeenAt: null,
+        firmwareVersion: null,
+      });
+      return;
+    }
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        assignedKtvId: true,
+        adminStatus: true,
+        billPhoneNumber: true,
+        updatedAt: true,
+        createdAt: true,
+        customer: { select: { phoneNumber: true } },
+        serviceReports: {
+          select: { id: true, ktvUserId: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
+      },
+    });
+
+    if (!order) {
+      res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+      return;
+    }
+
+    const role = req.user?.role;
+    const userId = req.user?.id;
+    if (role === 'KTV') {
+      const isOwner =
+        (Boolean(userId) && order.assignedKtvId === userId) ||
+        order.serviceReports.some((r) => r.ktvUserId === userId);
+      if (!isOwner) {
+        res.status(403).json({ error: 'Bạn chỉ được kiểm tra trạng thái chip IoT của các ca được phân công cho mình.' });
+        return;
+      }
+
+      const isClosed = order.adminStatus === 'hoàn thành' || order.adminStatus === 'hủy đơn';
+      if (isClosed) {
+        const refDate = order.serviceReports[0]?.createdAt || order.updatedAt || order.createdAt;
+        if (Date.now() - new Date(refDate).getTime() > IOT_CHECK_WINDOW_MS) {
+          res.status(403).json({ error: 'Đã quá thời hạn 48 giờ kiểm tra trạng thái chip cho ca này.' });
+          return;
+        }
+      }
+    }
+
+    // Chặn dò trạng thái chip thuộc về một khách hàng khác đã kích hoạt trước đó
+    const serialRecord = await prisma.serial.findUnique({
+      where: { serialNumber: cleanSerial },
+      select: { orderId: true, customerPhone: true },
+    });
+    if (serialRecord) {
+      const orderPhones = new Set(
+        [normalizePhoneDigits(order.billPhoneNumber), normalizePhoneDigits(order.customer?.phoneNumber)].filter(Boolean)
+      );
+      const serialPhone = normalizePhoneDigits(serialRecord.customerPhone);
+      const sameOrder = Boolean(serialRecord.orderId && serialRecord.orderId === order.id);
+      const sameCustomer = Boolean(serialPhone && orderPhones.has(serialPhone));
+      if (!sameOrder && serialPhone && orderPhones.size > 0 && !sameCustomer) {
+        res.json({
+          success: true,
+          state: 'foreign_serial',
+          isOnline: false,
+          uartOk: null,
+          hasTelemetry: false,
+          rssiLevel: null,
+          lastSeenAt: null,
+          firmwareVersion: null,
+        });
+        return;
+      }
+    }
+
+    const device = await prisma.iotDevice.findUnique({
+      where: { serialNumber: cleanSerial },
+      select: {
+        isOnline: true,
+        isArchived: true,
+        firmwareVersion: true,
+        lastSeenAt: true,
+        latestPayload: true,
+        latestPayloadAt: true,
+        telemetryData: {
+          orderBy: { recordedAt: 'desc' },
+          take: 1,
+          select: { tdsOut: true, rawPayload: true, recordedAt: true },
+        },
+      },
+    });
+
+    if (!device || device.isArchived) {
+      res.json({
+        success: true,
+        state: 'not_connected',
+        isOnline: false,
+        uartOk: null,
+        hasTelemetry: false,
+        rssiLevel: null,
+        lastSeenAt: null,
+        firmwareVersion: null,
+      });
+      return;
+    }
+
+    const tel = device.telemetryData[0];
+    const live = typeof device.latestPayload === 'object' && device.latestPayload !== null ? (device.latestPayload as any) : null;
+    const stored = typeof tel?.rawPayload === 'object' && tel?.rawPayload !== null ? (tel.rawPayload as any) : null;
+    const raw = live || stored || {};
+
+    const hasTelemetry = Boolean(
+      raw.tdsOut != null ||
+      raw.tds_out != null ||
+      raw.ppc != null ||
+      raw.pcb != null ||
+      raw.ro != null ||
+      raw.cto != null ||
+      tel?.tdsOut != null
+    );
+    const uartOk: boolean | null =
+      raw.uart_ok === false ? false : raw.uart_ok === true ? true : hasTelemetry ? true : null;
+
+    const rssiNum = raw.rssi != null && !isNaN(Number(raw.rssi)) ? Number(raw.rssi) : null;
+    const rssiLevel =
+      rssiNum == null ? null : rssiNum >= -60 ? 'Mạnh' : rssiNum >= -70 ? 'Khá' : rssiNum >= -80 ? 'Yếu' : 'Rất yếu';
+
+    const isOnline = Boolean(device.isOnline);
+    let state: 'active' | 'uart_error' | 'wifi_only' | 'offline' | 'not_connected' = 'not_connected';
+    if (isOnline && uartOk === true && hasTelemetry) {
+      state = 'active';
+    } else if (isOnline && uartOk === false) {
+      state = 'uart_error';
+    } else if (isOnline) {
+      state = 'wifi_only';
+    } else if (hasTelemetry || device.lastSeenAt) {
+      state = 'offline';
+    }
+
+    res.json({
+      success: true,
+      state,
+      isOnline,
+      uartOk,
+      hasTelemetry,
+      rssiLevel,
+      lastSeenAt: device.latestPayloadAt || device.lastSeenAt || tel?.recordedAt || null,
+      firmwareVersion: device.firmwareVersion || raw.fw || null,
+    });
+  } catch (error: any) {
+    logger.error('Get order IoT activation status error', { error: error.message });
+    res.status(500).json({ error: 'Lỗi khi kiểm tra trạng thái kích hoạt chip IoT' });
+  }
+}
+
 

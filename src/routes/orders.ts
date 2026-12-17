@@ -15,7 +15,8 @@ import {
   rescheduleOrder,
   updateOrder,
   syncSingleOrder,
-  overrideMaskedCustomer
+  overrideMaskedCustomer,
+  getOrderIotActivationStatus
 } from '../controllers/orderController';
 import { suggestSmartKtv } from '../services/smartDispatchService';
 import logger from '../utils/logger';
@@ -46,6 +47,7 @@ router.patch('/bulk/cancel', requirePermission('ORDER_CANCEL'), bulkCancelOrders
 
 // Parametric routes
 router.get('/:id', requirePermission('ORDER_VIEW', 'REPORT_CREATE'), getOrderById);
+router.get('/:id/iot-activation-status', requirePermission('KTV_IOT_ACTIVATION_CHECK'), getOrderIotActivationStatus);
 router.get('/:id/audit', requirePermission('ORDER_AUDIT_LOG'), getOrderAuditLogs);
 router.post('/:id/call-customer', callCustomerForOrder);
 router.post('/:id/reschedule', rescheduleOrder);

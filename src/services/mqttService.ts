@@ -2,6 +2,9 @@ import mqtt, { MqttClient } from 'mqtt';
 import logger from '../utils/logger';
 import prisma from '../config/database';
 import { resolveIotModel } from '../config/waterPurifiers';
+import { sendPushNotification } from './notificationService';
+import { sendWebPushNotification } from './webPushService';
+import { formatOrderCode } from './reportService';
 
 // ── MQTT Configuration ──
 const MQTT_BROKER_URL = process.env.MQTT_BROKER_URL || 'mqtt://localhost:1883';
@@ -282,11 +285,160 @@ async function handleTelemetryMessage(topicSerial: string, payload: Buffer) {
 
     // 4. Check alert thresholds
     await checkAlerts(device.id, topicSerial, data, t, device.isMuted);
+
+    // 5. Thông báo 1 lần duy nhất cho KTV (cửa sổ 24h) khi chip kết nối & đọc bo mạch thành công
+    await notifyKtvOnFirstActivation(device.id, topicSerial, device.configJson, data, t);
   } catch (error: any) {
     logger.error('MQTT: Error processing telemetry', {
       serial: topicSerial,
       error: error.message
     });
+  }
+}
+
+// ── Thông báo 1 lần cho KTV khi chip kích hoạt thành công (Wi-Fi + UART OK + có chỉ số) ──
+const KTV_ACTIVATION_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 giờ kể từ lúc đóng ca / giao ca
+const KTV_ACTIVATION_LOOKUP_COOLDOWN_MS = 30 * 1000;   // Giới hạn tần suất tra DB: 30 giây/lần/serial
+const ktvActivationLookupAt = new Map<string, number>();
+const ktvActivationNotifiedMem = new Set<string>();
+
+async function notifyKtvOnFirstActivation(
+  deviceId: string,
+  serial: string,
+  configJson: any,
+  data: any,
+  t: NormalizedTelemetry
+): Promise<void> {
+  try {
+    const hasTelemetry = t.tdsOut != null || t.filter1Val != null || t.roVal != null || t.ctoVal != null;
+    const uartOk = data.uart_ok === false ? false : (data.uart_ok === true || hasTelemetry);
+    if (!hasTelemetry || !uartOk) return;
+
+    const now = Date.now();
+    const lastLookup = ktvActivationLookupAt.get(serial) || 0;
+    if (now - lastLookup < KTV_ACTIVATION_LOOKUP_COOLDOWN_MS) return;
+    ktvActivationLookupAt.set(serial, now);
+
+    const since = new Date(now - KTV_ACTIVATION_WINDOW_MS);
+    const existingIds: string[] = Array.isArray(configJson?.ktvActivationNotifiedOrderIds)
+      ? configJson.ktvActivationNotifiedOrderIds
+      : [];
+
+    // Ưu tiên tìm báo cáo KTV gần nhất trong 24h có gắn đúng serial này
+    let targetKtvId: string | null = null;
+    let targetOrderId: string | null = null;
+    let targetOrderCode = '';
+
+    const recentReport = await prisma.serviceReport.findFirst({
+      where: {
+        serialNumber: { equals: serial, mode: 'insensitive' },
+        approvalStatus: { not: 'REJECTED' },
+        orderId: { not: null },
+        createdAt: { gte: since },
+        ktvUser: { isActive: true },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        ktvUserId: true,
+        orderId: true,
+        order: { select: { id: true, pancakeOrderId: true } },
+      },
+    });
+
+    if (recentReport?.orderId && recentReport.ktvUserId) {
+      targetKtvId = recentReport.ktvUserId;
+      targetOrderId = recentReport.orderId;
+      targetOrderCode = recentReport.order?.pancakeOrderId
+        ? formatOrderCode(recentReport.order.pancakeOrderId)
+        : recentReport.orderId.slice(-6).toUpperCase();
+    } else {
+      // Fallback: ca đang thực hiện/chờ xử lý trong 24h đã gắn serial này và có KTV đang hoạt động
+      const activeOrder = await prisma.order.findFirst({
+        where: {
+          adminStatus: { in: ['chờ xử lý', 'đang thực hiện'] },
+          assignedKtvId: { not: null },
+          updatedAt: { gte: since },
+          assignedKtv: { isActive: true },
+          serials: { some: { serialNumber: { equals: serial, mode: 'insensitive' } } },
+        },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, pancakeOrderId: true, assignedKtvId: true },
+      });
+      if (activeOrder?.assignedKtvId) {
+        targetKtvId = activeOrder.assignedKtvId;
+        targetOrderId = activeOrder.id;
+        targetOrderCode = activeOrder.pancakeOrderId
+          ? formatOrderCode(activeOrder.pancakeOrderId)
+          : activeOrder.id.slice(-6).toUpperCase();
+      }
+    }
+
+    if (!targetKtvId || !targetOrderId) return;
+
+    const dedupeKey = `${targetOrderId}:${serial}`;
+    if (ktvActivationNotifiedMem.has(dedupeKey) || existingIds.includes(targetOrderId)) {
+      ktvActivationNotifiedMem.add(dedupeKey);
+      return;
+    }
+
+    // Kiểm tra thêm trong bảng notifications (phòng trường hợp vừa restart PM2)
+    const alreadyNotified = await prisma.notification.findFirst({
+      where: {
+        userId: targetKtvId,
+        createdAt: { gte: since },
+        rawData: { path: ['dedupeKey'], equals: dedupeKey },
+      },
+      select: { id: true },
+    });
+    if (alreadyNotified) {
+      ktvActivationNotifiedMem.add(dedupeKey);
+      return;
+    }
+
+    // Đánh dấu trước để tránh gửi trùng nếu có gói tin song song
+    ktvActivationNotifiedMem.add(dedupeKey);
+    const updatedIds = [...existingIds.filter((x) => x !== targetOrderId), targetOrderId].slice(-10);
+    await mergeDeviceConfig(deviceId, {
+      ktvActivationNotifiedOrderIds: updatedIds,
+      lastKtvActivationNotifiedAt: new Date().toISOString(),
+    });
+
+    const title = 'Chip IoT đã kích hoạt thành công';
+    const content = `Chip IoT serial ${serial} (ca ${targetOrderCode}) đã kết nối Wi-Fi và đọc dữ liệu bo mạch thành công.`;
+
+    await prisma.notification.create({
+      data: {
+        userId: targetKtvId,
+        title,
+        content,
+        rawData: {
+          type: 'IOT_ACTIVATED',
+          orderId: targetOrderId,
+          serialNumber: serial,
+          dedupeKey,
+        },
+      },
+    });
+
+    sendPushNotification(targetKtvId, title, content, {
+      type: 'IOT_ACTIVATED',
+      orderId: targetOrderId,
+      serialNumber: serial,
+    }).catch((err: any) => logger.warn('MQTT: Failed to send FCM push for IoT activation', { serial, error: err?.message }));
+
+    sendWebPushNotification(targetKtvId, title, content, {
+      type: 'IOT_ACTIVATED',
+      orderId: targetOrderId,
+      serialNumber: serial,
+    }).catch((err: any) => logger.warn('MQTT: Failed to send WebPush for IoT activation', { serial, error: err?.message }));
+
+    logger.info('MQTT: Sent one-time IoT activation notification to KTV', {
+      serial,
+      orderId: targetOrderId,
+      ktvId: targetKtvId,
+    });
+  } catch (err: any) {
+    logger.warn('MQTT: notifyKtvOnFirstActivation error', { serial, error: err?.message });
   }
 }
 

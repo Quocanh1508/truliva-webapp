@@ -49,6 +49,7 @@ export default function ReportForm() {
 
   const { user } = useAuth();
   const { hasPermission } = usePermission();
+  const canCheckIotActivation = hasPermission('KTV_IOT_ACTIVATION_CHECK');
   const isOwnCompleteOnly =
     user?.role !== 'KTV' &&
     !hasPermission('REPORT_CREATE') &&
@@ -110,6 +111,16 @@ export default function ReportForm() {
   const [serialChecking, setSerialChecking] = useState(false);
   const [serialInfo, setSerialInfo] = useState<any>(null);
   const [serialWarning, setSerialWarning] = useState('');
+  const [iotStatus, setIotStatus] = useState<{
+    state: 'active' | 'uart_error' | 'wifi_only' | 'offline' | 'not_connected' | 'foreign_serial' | 'not_applicable';
+    isOnline: boolean;
+    uartOk: boolean | null;
+    hasTelemetry: boolean;
+    rssiLevel: string | null;
+    lastSeenAt: string | null;
+    firmwareVersion: string | null;
+  } | null>(null);
+  const [iotChecking, setIotChecking] = useState(false);
   const serialCheckTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -385,12 +396,39 @@ export default function ReportForm() {
     return (clean.match(/.{1,4}/g) || []).join(' ');
   };
 
+  const checkIotActivation = async (sn: string, orderIdOverride?: string) => {
+    const oid = orderIdOverride || selectedOrderId;
+    const clean = sn.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase();
+    if (!canCheckIotActivation || !oid || clean.length < 6 || clean === 'XXXXX') {
+      setIotStatus(null);
+      return;
+    }
+    setIotChecking(true);
+    try {
+      const res = await fetchApi(`/orders/${encodeURIComponent(oid)}/iot-activation-status?serialNumber=${encodeURIComponent(clean)}`);
+      if (res && res.success && res.state && res.state !== 'not_applicable') {
+        setIotStatus(res);
+      } else {
+        setIotStatus(null);
+      }
+    } catch {
+      setIotStatus(null);
+    } finally {
+      setIotChecking(false);
+    }
+  };
+
   const checkSerial = async (serial: string) => {
     const clean = serial.replace(/[^a-zA-Z0-9]/g, '');
     if (clean.length < 5) {
       setSerialInfo(null);
       setSerialWarning('');
+      setIotStatus(null);
       return;
+    }
+
+    if (canCheckIotActivation && selectedOrderId) {
+      checkIotActivation(serial, selectedOrderId);
     }
 
     setSerialChecking(true);
@@ -632,6 +670,7 @@ export default function ReportForm() {
 
   const handleOrderSelect = async (orderId: string) => {
     setSelectedOrderId(orderId);
+    setIotStatus(null);
     if (!orderId) {
       setCustomerName('');
       setCustomerPhone('');
@@ -1423,6 +1462,7 @@ export default function ReportForm() {
                         if (clean.length < 10) {
                           setSerialInfo(null);
                           setSerialWarning('');
+                          if (clean.length < 6) setIotStatus(null);
                         } else {
                           serialCheckTimeoutRef.current = setTimeout(() => {
                             checkSerial(formatted);
@@ -1464,6 +1504,82 @@ export default function ReportForm() {
                         <li>Khách hàng gốc: <strong>{serialInfo.customerName || 'Chưa rõ'}</strong></li>
                         <li>Ngày lắp đặt: <strong>{serialInfo.installDate && !isNaN(new Date(serialInfo.installDate).getTime()) && new Date(serialInfo.installDate).getFullYear() > 1970 ? new Date(serialInfo.installDate).toLocaleDateString('vi-VN') : 'Chưa ghi nhận'}</strong></li>
                       </ul>
+                    </div>
+                  )}
+
+                  {canCheckIotActivation && selectedOrderId && serialNumber.replace(/[^a-zA-Z0-9]/g, '').length >= 6 && serialNumber.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() !== 'XXXXX' && (
+                    <div
+                      className={`mt-2.5 rounded-xl border p-3 text-xs leading-relaxed ${
+                        iotStatus?.state === 'active'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : iotStatus?.state === 'uart_error'
+                            ? 'bg-amber-50 border-amber-200 text-amber-900'
+                            : iotStatus?.state === 'wifi_only'
+                              ? 'bg-blue-50 border-blue-200 text-blue-900'
+                              : iotStatus?.state === 'foreign_serial'
+                                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                                : 'bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">
+                          {iotChecking
+                            ? 'Đang kiểm tra kết nối chip IoT...'
+                            : iotStatus?.state === 'active'
+                              ? 'Chip IoT đã kích hoạt thành công'
+                              : iotStatus?.state === 'uart_error'
+                                ? 'Chip đã vào Wi-Fi nhưng lỗi kết nối bo mạch (UART)'
+                                : iotStatus?.state === 'wifi_only'
+                                  ? 'Chip đã vào Wi-Fi, đang chờ dữ liệu bo mạch'
+                                  : iotStatus?.state === 'offline'
+                                    ? 'Chip IoT hiện đang ngoại tuyến'
+                                    : iotStatus?.state === 'foreign_serial'
+                                      ? 'Cảnh báo số Serial không khớp khách hàng'
+                                      : 'Chưa ghi nhận tín hiệu chip IoT'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={iotChecking}
+                          onClick={() => checkIotActivation(serialNumber, selectedOrderId)}
+                          className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white border border-current/20 hover:bg-white/80 disabled:opacity-50 cursor-pointer"
+                        >
+                          {iotChecking ? 'Đang kiểm tra...' : 'Kiểm tra lại'}
+                        </button>
+                      </div>
+                      {!iotChecking && iotStatus && (
+                        <div className="mt-1 text-[11px] opacity-90">
+                          {iotStatus.state === 'active' && (
+                            <>
+                              Đã kết nối Wi-Fi và đọc bo mạch ổn định
+                              {iotStatus.rssiLevel ? ` · Sóng Wi-Fi: ${iotStatus.rssiLevel}` : ''}
+                              {iotStatus.firmwareVersion ? ` · FW ${iotStatus.firmwareVersion}` : ''}
+                              {iotStatus.lastSeenAt
+                                ? ` · Cập nhật lúc ${new Date(iotStatus.lastSeenAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                                : ''}
+                            </>
+                          )}
+                          {iotStatus.state === 'uart_error' && (
+                            <>Vui lòng kiểm tra lại giắc cắm giữa chip IoT và bo mạch máy lọc, sau đó bấm Kiểm tra lại.</>
+                          )}
+                          {iotStatus.state === 'wifi_only' && (
+                            <>Đợi vài giây rồi bấm Kiểm tra lại để xác nhận bo mạch truyền dữ liệu.</>
+                          )}
+                          {iotStatus.state === 'offline' && (
+                            <>
+                              {iotStatus.lastSeenAt
+                                ? `Lần kết nối gần nhất: ${new Date(iotStatus.lastSeenAt).toLocaleString('vi-VN')}. `
+                                : ''}
+                              Vui lòng kiểm tra nguồn điện và Wi-Fi nhà khách.
+                            </>
+                          )}
+                          {iotStatus.state === 'foreign_serial' && (
+                            <>Số Serial này đang gắn với một khách hàng khác trên hệ thống. Vui lòng kiểm tra lại tem máy.</>
+                          )}
+                          {iotStatus.state === 'not_connected' && (
+                            <>Nếu máy có gắn chip IoT, hãy cài Wi-Fi cho chip rồi bấm Kiểm tra lại. Nếu đóng ca trước, hệ thống sẽ tự gửi thông báo trong vòng 24 giờ khi chip kết nối thành công.</>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

@@ -508,6 +508,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     defaultRoles: ['ADMIN', 'DEV'],
     addedAt: '2026-11-03'
   },
+  {
+    key: 'KTV_IOT_ACTIVATION_CHECK',
+    module: 'iot',
+    name: 'Kiểm tra trạng thái kích hoạt chip IoT theo ca',
+    description: 'Cho phép KTV kiểm tra trạng thái kết nối Wi-Fi và bo mạch của chip IoT gắn với ca dịch vụ của chính mình trong form báo cáo',
+    defaultRoles: ['KTV', 'ADMIN', 'DEV', 'COORDINATOR'],
+    addedAt: '2026-12-17'
+  },
 
   // 7. Công cụ Nhà phát triển (Dev Only) — Tự động bật cho DEV, ẩn khỏi ma trận Admin
   {
