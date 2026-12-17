@@ -17,6 +17,8 @@ const APPLY = process.argv.includes('--apply');
 const MODEL = 'gemini-embedding-001';
 const DIM = 768;
 const BATCH = 20;
+// GEMINI_API_KEY dùng chung local/sandbox/production (free tier 100 embed/phút): REEMBED_PACE_MS=25000 (~48 đoạn/phút) để chừa quota cho bot đang chạy
+const PACE_MS = Number(process.env.REEMBED_PACE_MS) || 1500;
 const KEY = process.env.GEMINI_API_KEY || '';
 const url = (process.env.DATABASE_URL || '').split('?')[0];
 if (!url) { console.error('Thiếu DATABASE_URL'); process.exit(1); }
@@ -81,7 +83,7 @@ async function embedBatch(texts) {
     }
     done += batch.length;
     console.log(`  ✔ ${done}/${rows.length}`);
-    await sleep(1500);
+    await sleep(PACE_MS);
   }
   const left = (await pool.query('select count(*)::int n from rag.document_chunks where embedding is null')).rows[0].n;
   console.log(`Xong. Còn thiếu embedding (mọi tài liệu, kể cả đã gỡ): ${left}`);
