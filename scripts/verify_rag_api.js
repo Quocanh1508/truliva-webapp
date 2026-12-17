@@ -19,7 +19,7 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
   const pool = new Pool({ connectionString: (process.env.DATABASE_URL || '').split('?')[0] });
   const db = (await pool.query('select current_database() d')).rows[0].d;
   console.log(`DB: ${db} · API: ${BASE}`);
-  const admin = (await pool.query(`select id, role, "group" from users where role = 'ADMIN' and is_active = true limit 1`)).rows[0];
+  const admin = (await pool.query(`select id, role, "group", token_version from users where role = 'ADMIN' and is_active = true limit 1`)).rows[0];
   const dbStats = (await pool.query(`select (select count(*) from rag.document_sources where is_active)::int docs,
      (select count(*) from rag.document_chunks c join rag.document_sources s on s.id=c.document_id where s.is_active)::int chunks,
      (select count(*) from rag.document_chunks c join rag.document_sources s on s.id=c.document_id where s.is_active and c.embedding is null)::int no_emb`)).rows[0];
@@ -28,7 +28,7 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
   check(dbStats.docs > 0 && dbStats.chunks > 0, 'schema rag có tài liệu và chunk');
   check(dbStats.no_emb === 0, 'mọi chunk đang dùng đều có embedding');
 
-  const tok = jwt.sign({ id: admin.id, role: admin.role, group: admin.group }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const tok = jwt.sign({ id: admin.id, role: admin.role, group: admin.group, tv: admin.token_version }, process.env.JWT_SECRET, { expiresIn: '5m' });
   const call = async (p, opts = {}) => {
     const r = await fetch(BASE + p, { ...opts, headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' } });
     return { status: r.status, body: await r.json().catch(() => ({})) };
