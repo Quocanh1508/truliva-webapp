@@ -6,6 +6,8 @@ export interface CatalogLookupOutput {
   productCount: number;
   shopProductCount: number;
   comboCount: number;
+  /** Ảnh thật của máy khách đang hỏi (1 ảnh/mã, đúng thứ tự params.models) để kênh chat gửi kèm */
+  productImages: Array<{ model: string; name: string; url: string }>;
 }
 
 function formatVnd(amount: number): string {
@@ -19,6 +21,26 @@ function cleanShortDesc(raw: string | null | undefined, maxLen = 180): string {
   return `${singleLine.slice(0, maxLen).trim()}...`;
 }
 
+/** Chỉ lấy ảnh máy (không lấy lõi lọc), ưu tiên ảnh shop/website rồi mới tới ảnh POS */
+export function pickProductImages(
+  models: string[],
+  shopProducts: Array<{ name?: string; sku?: string; images?: string[] }>,
+  posProducts: Array<{ name?: string; sku?: string; imageUrl?: string | null }>
+): Array<{ model: string; name: string; url: string }> {
+  const isMachine = (name: string) => /^(máy|giải pháp|thiết bị)/i.test(name.trim());
+  const matches = (p: { name?: string; sku?: string }, m: string) =>
+    `${p.name || ''} ${p.sku || ''}`.toUpperCase().includes(m.toUpperCase());
+  const out: Array<{ model: string; name: string; url: string }> = [];
+  for (const m of models) {
+    const shop = shopProducts.find((p) => isMachine(String(p.name || '')) && matches(p, m) && p.images?.[0]);
+    const pos = posProducts.find((p) => isMachine(String(p.name || '')) && matches(p, m) && p.imageUrl);
+    const name = String((shop || pos)?.name || '');
+    const url = shop?.images?.[0] || pos?.imageUrl;
+    if (url && /^https:\/\//.test(url) && !out.some((o) => o.url === url)) out.push({ model: m, name, url });
+  }
+  return out;
+}
+
 /**
  * Tra cứu đồng bộ ShopProduct (Website/Shop giá ưu đãi) + Product (POS/Linh kiện) + ProductCombo.
  */
@@ -27,7 +49,7 @@ export async function lookupCatalog(
   deps?: { prisma?: typeof defaultPrisma }
 ): Promise<CatalogLookupOutput> {
   if (!params.syncCatalog) {
-    return { catalogText: '', productCount: 0, shopProductCount: 0, comboCount: 0 };
+    return { catalogText: '', productCount: 0, shopProductCount: 0, comboCount: 0, productImages: [] };
   }
 
   const prismaClient = deps?.prisma || defaultPrisma;
@@ -40,6 +62,7 @@ export async function lookupCatalog(
     originalPrice: true,
     warrantyMonths: true,
     shortDesc: true,
+    images: true,
   };
 
   // 1. Ưu tiên đọc bảng ShopProduct (chứa giá ưu đãi hiện tại từ Website/Shop, giá niêm yết gốc & chính sách)
@@ -154,7 +177,7 @@ export async function lookupCatalog(
         isActive: true,
         OR: orConds,
       },
-      select: { name: true, sku: true, sellingPrice: true, category: true },
+      select: { name: true, sku: true, sellingPrice: true, category: true, imageUrl: true },
       take: 25,
     });
   } else if (shopProducts.length === 0) {
@@ -227,5 +250,6 @@ export async function lookupCatalog(
     productCount: filteredPosProducts.length,
     shopProductCount: shopProducts.length,
     comboCount: combos.length,
+    productImages: pickProductImages(models, shopProducts, products),
   };
 }
