@@ -110,6 +110,8 @@ interface ChatMessage {
   sender: 'user' | 'ai';
   text: string;
   time: string;
+  /** Ảnh sản phẩm bot gửi kèm (giống kênh Messenger) */
+  imageUrl?: string;
   retrievedChunks?: RagChunkMatch[];
   tokens?: {
     promptTokens: number;
@@ -680,6 +682,11 @@ export default function AiAssistantManage() {
                 : {})
             }
           ]);
+        }
+        const images: string[] = Array.isArray(res.imageUrls) ? res.imageUrls : [];
+        for (const imageUrl of images) {
+          await new Promise(resolve => setTimeout(resolve, 450));
+          setChatMessages(prev => [...prev, { sender: 'ai', text: '', imageUrl, time: nowTime }]);
         }
       } else {
         setChatMessages(prev => [...prev, { sender: 'ai', text: 'Dạ Truliva gặp chút trục trặc khi suy luận, bạn thử lại nhé!', time: nowTime }]);
@@ -2343,6 +2350,9 @@ export default function AiAssistantManage() {
                     }`}
                   >
                     {msg.text}
+                    {msg.imageUrl && (
+                      <img src={msg.imageUrl} alt="Ảnh sản phẩm bot gửi kèm" className="max-w-[220px] rounded-xl" loading="lazy" />
+                    )}
 
                     {/* Hiển thị nguồn trích dẫn RAG nếu có */}
                     {msg.retrievedChunks && msg.retrievedChunks.length > 0 && (
