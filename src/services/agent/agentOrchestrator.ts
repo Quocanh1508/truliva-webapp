@@ -23,6 +23,30 @@ export interface OrchestratorDeps {
   searchRagFn?: typeof searchHybridRAG;
 }
 
+// "ảnh/hình/xem mẫu"; không bắt "anh" không dấu vì trùng cách xưng hô
+const IMAGE_REQUEST_RE = /(?:^|[^\p{L}])(ảnh|hình|hinh|xem\s*mẫu|xem\s*mau|mẫu\s*máy|photo|pic)(?=$|[^\p{L}])/iu;
+const IMAGE_INTENTS = new Set(['PRODUCT_PRICE_SPEC', 'GENERAL_INQUIRY']);
+const MAX_PRODUCT_IMAGES = 2;
+
+/**
+ * Chỉ gửi ảnh máy khi khách hỏi về máy (không gửi khi báo lỗi/bảo hành/gửi ảnh máy nhà mình):
+ * lần đầu nhắc tới mã đó trong phiên, hoặc khách hỏi thẳng xin ảnh.
+ */
+export function pickImagesForTurn(params: {
+  intent: string;
+  text: string;
+  detectedModels: string[];
+  previousActiveModels: string[];
+  catalogImages: Array<{ model: string; name: string; url: string }>;
+}): Array<{ model: string; name: string; url: string }> {
+  if (!IMAGE_INTENTS.has(params.intent) || params.catalogImages.length === 0) return [];
+  const asked = IMAGE_REQUEST_RE.test(params.text || '');
+  const wanted = asked
+    ? params.detectedModels.length > 0 ? params.detectedModels : params.previousActiveModels
+    : params.detectedModels.filter((m) => !params.previousActiveModels.includes(m));
+  return params.catalogImages.filter((img) => wanted.includes(img.model)).slice(0, MAX_PRODUCT_IMAGES);
+}
+
 const ZERO_TOKENS: TokenUsage = {
   promptTokens: 0,
   completionTokens: 0,
@@ -143,6 +167,7 @@ export async function runAgentTurn(
     return {
       reply: '',
       replies: [],
+      imageUrls: [],
       sessionId: input.sessionId || null,
       retrievedChunks: [],
       tokens: { ...ZERO_TOKENS },
@@ -187,6 +212,7 @@ export async function runAgentTurn(
     return {
       reply: blockedReply,
       replies: splitAgentReplyIntoMessages(blockedReply),
+      imageUrls: [],
       sessionId,
       retrievedChunks: [],
       tokens: { ...ZERO_TOKENS },
@@ -292,17 +318,30 @@ export async function runAgentTurn(
   let ragText = '';
   let retrievedChunks: any[] = [];
   let faqText = '';
+  let catalogImages: Array<{ model: string; name: string; url: string }> = [];
 
   for (const res of toolResults) {
     if (!res.ok || !res.data) continue;
     if (res.tool === 'lookup_catalog') {
       catalogText = res.data.catalogText || '';
+      catalogImages = Array.isArray(res.data.productImages) ? res.data.productImages : [];
     } else if (res.tool === 'search_rag') {
       ragText = res.data.ragText || '';
       retrievedChunks = Array.isArray(res.data.chunks) ? res.data.chunks : [];
     } else if (res.tool === 'match_faq') {
       faqText = res.data.faqText || '';
     }
+  }
+
+  const turnImages = pickImagesForTurn({
+    intent: route.intent,
+    text: guardrail.sanitizedText,
+    detectedModels: route.detectedModels,
+    previousActiveModels: state.activeModels,
+    catalogImages,
+  });
+  if (turnImages.length > 0) {
+    catalogText += `\n[GHI CHÚ NỘI BỘ, không nhắc lại với khách: ảnh thật của ${turnImages.map((i) => i.name).join('; ')} sẽ được gửi ngay sau câu trả lời này. Nếu nhắc tới ảnh thì nói tự nhiên như Sales ("em gửi anh/chị hình máy ạ"), không nhắc "hệ thống", không chèn link ảnh, không nói là không gửi được ảnh.]`;
   }
 
   // 6. Prompt & Contents Assembly (KHÔNG commit state trước khi gọi LLM)
@@ -400,6 +439,7 @@ export async function runAgentTurn(
   return {
     reply: finalReply,
     replies: finalReplies,
+    imageUrls: usedFallbackReply ? [] : turnImages.map((i) => i.url),
     sessionId,
     retrievedChunks,
     tokens: llmRes.usage,
