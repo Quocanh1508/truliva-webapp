@@ -8,7 +8,7 @@ import { defaultMemoryManager, MemoryManager } from './memoryManager';
 import { buildFallbackReply, sanitizeAgentOutput, splitAgentReplyIntoMessages } from './outputFallback';
 import { buildSystemInstruction, loadAgentConfig } from './promptBuilder';
 import { ToolExecutor } from './toolExecutor';
-import { lookupCatalog } from './tools/catalogTool';
+import { lookupCatalog, normalizeModelKey } from './tools/catalogTool';
 import { matchRelevantFaqs } from './tools/faqTool';
 import { searchKnowledgeRag } from './tools/ragTool';
 import { searchHybridRAG } from '../ragService';
@@ -26,6 +26,14 @@ export interface OrchestratorDeps {
 // "ảnh/hình/xem mẫu"; không bắt "anh" không dấu vì trùng cách xưng hô
 const IMAGE_REQUEST_RE = /(?:^|[^\p{L}])(ảnh|hình|hinh|xem\s*mẫu|xem\s*mau|mẫu\s*máy|photo|pic)(?=$|[^\p{L}])/iu;
 const IMAGE_INTENTS = new Set(['PRODUCT_PRICE_SPEC', 'GENERAL_INQUIRY']);
+// Ảnh có sẵn chỉ là ảnh giới thiệu sản phẩm: khách xin ảnh lắp đặt/thực tế/công trình thì không gửi ảnh đó thay vào
+const UNAVAILABLE_PHOTO_RE =
+  /(lắp\s*đặt|lap\s*dat|lắp\s*rồi|thực\s*tế|thuc\s*te|công\s*trình|cong\s*trinh|nhà\s*khách|khách\s*(?:lắp|dùng|đã)|feedback|review|đánh\s*giá|danh\s*gia)/iu;
+
+/** Khách xin loại ảnh mà hệ thống không có (ảnh lắp đặt, ảnh thực tế nhà khách…) */
+export function isUnavailablePhotoRequest(text: string): boolean {
+  return IMAGE_REQUEST_RE.test(text || '') && UNAVAILABLE_PHOTO_RE.test(text || '');
+}
 const MAX_PRODUCT_IMAGES = 2;
 
 /**
@@ -40,11 +48,18 @@ export function pickImagesForTurn(params: {
   catalogImages: Array<{ model: string; name: string; url: string }>;
 }): Array<{ model: string; name: string; url: string }> {
   if (!IMAGE_INTENTS.has(params.intent) || params.catalogImages.length === 0) return [];
+  if (isUnavailablePhotoRequest(params.text)) return [];
   const asked = IMAGE_REQUEST_RE.test(params.text || '');
-  const wanted = asked
-    ? params.detectedModels.length > 0 ? params.detectedModels : params.previousActiveModels
-    : params.detectedModels.filter((m) => !params.previousActiveModels.includes(m));
-  return params.catalogImages.filter((img) => wanted.includes(img.model)).slice(0, MAX_PRODUCT_IMAGES);
+  // So theo phần số để "5840" (khách gõ) và "UR5840" (bot nhắc lại) là cùng một máy
+  const core = (m: string) => normalizeModelKey(m).match(/\d{3,6}/)?.[0] || normalizeModelKey(m);
+  const seen = new Set(params.previousActiveModels.map(core));
+  const wanted = new Set(
+    (asked
+      ? params.detectedModels.length > 0 ? params.detectedModels : params.previousActiveModels
+      : params.detectedModels.filter((m) => !seen.has(core(m)))
+    ).map(normalizeModelKey)
+  );
+  return params.catalogImages.filter((img) => wanted.has(normalizeModelKey(img.model))).slice(0, MAX_PRODUCT_IMAGES);
 }
 
 const ZERO_TOKENS: TokenUsage = {
@@ -341,7 +356,9 @@ export async function runAgentTurn(
     catalogImages,
   });
   if (turnImages.length > 0) {
-    catalogText += `\n[GHI CHÚ NỘI BỘ, không nhắc lại với khách: ảnh thật của ${turnImages.map((i) => i.name).join('; ')} sẽ được gửi ngay sau câu trả lời này. Nếu nhắc tới ảnh thì nói tự nhiên như Sales ("em gửi anh/chị hình máy ạ"), không nhắc "hệ thống", không chèn link ảnh, không nói là không gửi được ảnh.]`;
+    catalogText += `\n[GHI CHÚ NỘI BỘ, không nhắc lại với khách: ảnh giới thiệu sản phẩm (ảnh catalog) của ${turnImages.map((i) => i.name).join('; ')} sẽ được gửi ngay sau câu trả lời này. Đây KHÔNG phải ảnh lắp đặt hay ảnh thực tế tại nhà khách, không mô tả nó như vậy. Nếu nhắc tới ảnh thì nói tự nhiên như Sales ("em gửi anh/chị hình sản phẩm ạ"), không nhắc "hệ thống", không chèn link ảnh, không viết dòng chú thích kiểu "(gửi hình ...)".]`;
+  } else if (isUnavailablePhotoRequest(guardrail.sanitizedText)) {
+    catalogText += `\n[GHI CHÚ NỘI BỘ, không nhắc lại với khách: khách xin ảnh lắp đặt/ảnh thực tế nhưng hiện chưa có sẵn ảnh loại đó để gửi ở đây nên lượt này KHÔNG gửi ảnh nào. Không nói là đã gửi ảnh, không mô tả ảnh, KHÔNG viện lý do khung chat/hệ thống không gửi được ảnh (điều đó sai). Trả lời theo ý: "Dạ ảnh lắp đặt thực tế em nhờ bạn kỹ thuật gửi qua Zalo để anh/chị xem được nhiều góc hơn ạ, anh/chị cho em xin SĐT/Zalo nhé".]`;
   }
 
   // 6. Prompt & Contents Assembly (KHÔNG commit state trước khi gọi LLM)

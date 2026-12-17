@@ -2291,16 +2291,6 @@ export default function AiAssistantManage() {
                 </div>
               </div>
             </div>
-
-            <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-200/70 text-xs text-amber-900 space-y-1.5">
-              <h4 className="font-bold flex items-center gap-1.5">
-                <AlertCircle size={14} className="text-amber-600" />
-                Mẹo thử nghiệm
-              </h4>
-              <p className="text-[11px] leading-relaxed text-amber-800">
-                Thử hỏi các câu hỏi hóc búa như: <i>"Máy UR5840 bảo hành bao lâu?"</i>, <i>"Báo giá combo lõi 1-2-3"</i>, hoặc <i>"Lỗi rò rỉ nước xử lý thế nào?"</i> để kiểm tra tính chính xác của tài liệu RAG và FAQ.
-              </p>
-            </div>
           </div>
 
           <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-xs flex flex-col h-[650px] overflow-hidden">

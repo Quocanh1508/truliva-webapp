@@ -21,6 +21,30 @@ function cleanShortDesc(raw: string | null | undefined, maxLen = 180): string {
   return `${singleLine.slice(0, maxLen).trim()}...`;
 }
 
+/** So mã bỏ dấu gạch/khoảng trắng: khách gõ "YDZ5301D" phải khớp tên "YDZ-5301D" */
+export function normalizeModelKey(text: string): string {
+  return String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function matchesAnyModel(p: { name?: string; sku?: string | null }, models: string[]): boolean {
+  const hay = normalizeModelKey(`${p.name || ''} ${p.sku || ''}`);
+  return models.some((m) => hay.includes(normalizeModelKey(m)));
+}
+
+/** Điều kiện DB: mã gốc + phần số (DB không bỏ được dấu gạch), kết quả lọc lại bằng matchesAnyModel */
+function modelSearchConds(models: string[]) {
+  const terms = new Set<string>();
+  for (const m of models) {
+    terms.add(m);
+    const digits = m.match(/\d{3,6}/)?.[0];
+    if (digits) terms.add(digits);
+  }
+  return [...terms].flatMap((t) => [
+    { name: { contains: t, mode: 'insensitive' as const } },
+    { sku: { contains: t, mode: 'insensitive' as const } },
+  ]);
+}
+
 /** Chỉ lấy ảnh máy (không lấy lõi lọc), ưu tiên ảnh shop/website rồi mới tới ảnh POS */
 export function pickProductImages(
   models: string[],
@@ -28,8 +52,7 @@ export function pickProductImages(
   posProducts: Array<{ name?: string; sku?: string; imageUrl?: string | null }>
 ): Array<{ model: string; name: string; url: string }> {
   const isMachine = (name: string) => /^(máy|giải pháp|thiết bị)/i.test(name.trim());
-  const matches = (p: { name?: string; sku?: string }, m: string) =>
-    `${p.name || ''} ${p.sku || ''}`.toUpperCase().includes(m.toUpperCase());
+  const matches = (p: { name?: string; sku?: string }, m: string) => matchesAnyModel(p, [m]);
   const out: Array<{ model: string; name: string; url: string }> = [];
   for (const m of models) {
     const shop = shopProducts.find((p) => isMachine(String(p.name || '')) && matches(p, m) && p.images?.[0]);
@@ -69,19 +92,19 @@ export async function lookupCatalog(
   let shopProducts: any[] = [];
   if (typeof prismaClient.shopProduct?.findMany === 'function') {
     if (models.length > 0) {
-      const orConds = models.flatMap((m) => [
-        { name: { contains: m, mode: 'insensitive' as const } },
-        { sku: { contains: m, mode: 'insensitive' as const } },
-      ]);
-      shopProducts = await prismaClient.shopProduct.findMany({
-        where: {
-          isActive: true,
-          OR: orConds,
-        },
-        select: shopSelect,
-        orderBy: { sortOrder: 'asc' },
-        take: 20,
-      });
+      shopProducts = (
+        await prismaClient.shopProduct.findMany({
+          where: {
+            isActive: true,
+            OR: modelSearchConds(models),
+          },
+          select: shopSelect,
+          orderBy: { sortOrder: 'asc' },
+          take: 40,
+        })
+      )
+        .filter((p: any) => matchesAnyModel(p, models))
+        .slice(0, 20);
 
       if (params.includeAlternatives) {
         const altMachines = await prismaClient.shopProduct.findMany({
@@ -168,18 +191,18 @@ export async function lookupCatalog(
   // 2. Tra cứu bảng Product (POS / linh kiện thay thế)
   let products: any[] = [];
   if (models.length > 0) {
-    const orConds = models.flatMap((m) => [
-      { name: { contains: m, mode: 'insensitive' as const } },
-      { sku: { contains: m, mode: 'insensitive' as const } },
-    ]);
-    products = await prismaClient.product.findMany({
-      where: {
-        isActive: true,
-        OR: orConds,
-      },
-      select: { name: true, sku: true, sellingPrice: true, category: true, imageUrl: true },
-      take: 25,
-    });
+    products = (
+      await prismaClient.product.findMany({
+        where: {
+          isActive: true,
+          OR: modelSearchConds(models),
+        },
+        select: { name: true, sku: true, sellingPrice: true, category: true, imageUrl: true },
+        take: 60,
+      })
+    )
+      .filter((p: any) => matchesAnyModel(p, models))
+      .slice(0, 25);
   } else if (shopProducts.length === 0) {
     products = await prismaClient.product.findMany({
       where: {

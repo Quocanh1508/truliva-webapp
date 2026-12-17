@@ -13,6 +13,8 @@ const REPETITIVE_GREETING_RE =
 /**
  * Hậu kiểm câu trả lời LLM: lọc rò rỉ marker hệ thống và bỏ lời chào lặp ở lượt > 1.
  */
+const IMAGE_STAGE_DIRECTION_RE = /[*_]*[\[(][^\])\n]{0,40}(?:gửi|đính\s*kèm|ảnh|hình)[^\])\n]{0,80}(?:ảnh|hình|catalog)[^\])\n]{0,80}[\])][*_]*/giu;
+
 export function sanitizeAgentOutput(rawReply: string, turnCount: number): string {
   let clean = (rawReply || '').trim();
   if (!clean) return '';
@@ -20,6 +22,8 @@ export function sanitizeAgentOutput(rawReply: string, turnCount: number): string
   for (const marker of LEAKED_SECTION_MARKERS) {
     clean = clean.replace(marker, '').trim();
   }
+  // Gemini hay chèn dòng mô tả hành động kiểu "[Gửi ảnh catalog ...]" / "(Truliva gửi hình ảnh ...)": ảnh thật đã gửi riêng
+  clean = clean.replace(IMAGE_STAGE_DIRECTION_RE, ' ').replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '').trim();
 
   if (turnCount > 0) {
     const stripped = clean.replace(REPETITIVE_GREETING_RE, '').trim();

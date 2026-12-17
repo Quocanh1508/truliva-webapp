@@ -1,6 +1,19 @@
 import { extractModelCodes } from './memoryManager';
 import { AgentIntent, ToolName } from './types';
 
+// Khách hay gõ số trần "máy 5840": chỉ nhận khi đứng sau từ chỉ máy để không nhầm giá (5.840.000), năm, SĐT
+const BARE_MODEL_NUMBER_RE =
+  /(?:^|[^\p{L}\p{N}])(?:máy|may|mã|ma|mẫu|mau|dòng|dong|model|loại|loai|con)(?:\s+lọc\s+nước|\s+loc\s+nuoc)?\s+(\d{4,6})(?![\d.,]*\d)/giu;
+
+/** Mã có tiền tố (UR5840) + số trần sau "máy/mã/mẫu…" (5840) chưa nằm trong mã có tiền tố */
+export function detectModelsInText(text: string): string[] {
+  const codes = extractModelCodes(text);
+  for (const [, digits] of (text || '').matchAll(BARE_MODEL_NUMBER_RE)) {
+    if (!codes.some((c) => c.includes(digits))) codes.push(digits);
+  }
+  return codes;
+}
+
 export interface RoutePlan {
   intent: AgentIntent;
   detectedModels: string[];
@@ -60,7 +73,7 @@ export function routeIntent(params: {
   blocked?: boolean;
 }): RoutePlan {
   const cleanText = (params.text || '').trim();
-  const detectedModels = extractModelCodes(cleanText);
+  const detectedModels = detectModelsInText(cleanText);
   const primaryModel =
     detectedModels[detectedModels.length - 1] ||
     params.activeModels[params.activeModels.length - 1] ||
