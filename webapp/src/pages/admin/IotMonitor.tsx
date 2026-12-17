@@ -24,6 +24,9 @@ import {
   CheckCheck,
   Copy,
   Check,
+  Phone,
+  User,
+  MapPin,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -76,6 +79,8 @@ interface SerialInfo {
   productLine?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
+  address?: string | null;
+  province?: string | null;
   status?: string | null;
   activationDate?: string | null;
 }
@@ -184,12 +189,19 @@ function formatUptime(seconds?: number | null): string {
   return `${days} ngày ${remHours}h`;
 }
 
-function getTdsQuality(tds?: number | null) {
-  if (tds == null) return { text: 'Chưa có dữ liệu', color: 'text-gray-500', bg: 'bg-gray-100', border: 'border-gray-200' };
-  if (tds <= 50) return { text: 'Chuẩn uống trực tiếp (Rất tốt)', color: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-200' };
-  if (tds <= 100) return { text: 'Nước đạt chuẩn (Tốt)', color: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200' };
-  if (tds <= 200) return { text: 'Cần theo dõi chất lượng', color: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200' };
-  return { text: 'Cần kiểm tra màng RO', color: 'text-rose-700', bg: 'bg-rose-50', border: 'border-rose-200' };
+function formatShortModel(serialInfo?: SerialInfo | null, modelConfig?: IotDevice['modelConfig']): string | null {
+  const raw = (serialInfo?.model || serialInfo?.productLine || '').trim();
+  const cleaned = raw
+    .replace(/máy\s*lọc\s*nước/gi, '')
+    .replace(/truliva/gi, '')
+    .replace(/delica/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned) return cleaned;
+  if (modelConfig?.source && modelConfig.source !== 'default' && modelConfig.model) {
+    return modelConfig.model;
+  }
+  return null;
 }
 
 // Máy 3 lõi (vạch): theo đúng màn hình máy (bảng giải mã QY-KRL5018-P): 0–2 nháy đỏ | 3–24 1 vạch | 25–49 2 | 50–74 3 | 75–100 4.
@@ -225,7 +237,7 @@ export default function IotMonitor() {
   const [filterTab, setFilterTab] = useState<'all' | 'online' | 'offline' | 'alerts'>('all');
   const [activeSubTab, setActiveSubTab] = useState<'devices' | 'alerts'>('devices');
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 30;
+  const PAGE_SIZE = 36;
   const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
   const [deviceStats, setDeviceStats] = useState({ total: 0, online: 0, offline: 0 });
 
@@ -251,12 +263,20 @@ export default function IotMonitor() {
   const [mutingSerial, setMutingSerial] = useState<string | null>(null);
   const [resolvingAll, setResolvingAll] = useState(false);
   const [copiedSerial, setCopiedSerial] = useState<string | null>(null);
+  const [copiedPhoneKey, setCopiedPhoneKey] = useState<string | null>(null);
 
   const handleCopySerial = (e: React.MouseEvent, serial: string) => {
     e.stopPropagation();
     navigator.clipboard?.writeText(serial);
     setCopiedSerial(serial);
     setTimeout(() => setCopiedSerial(null), 2000);
+  };
+
+  const handleCopyPhone = (e: React.MouseEvent, key: string, phone: string) => {
+    e.stopPropagation();
+    navigator.clipboard?.writeText(phone);
+    setCopiedPhoneKey(key);
+    setTimeout(() => setCopiedPhoneKey(null), 2000);
   };
 
   // Debounce search input & reset to page 1 on filter/search change
@@ -597,7 +617,8 @@ export default function IotMonitor() {
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
           >
-            📡 Máy IoT ({totalDevicesCount.toLocaleString('vi-VN')})
+            <Radio size={15} />
+            Máy IoT ({totalDevicesCount.toLocaleString('vi-VN')})
           </button>
           <button
             onClick={() => setActiveSubTab('alerts')}
@@ -777,19 +798,18 @@ export default function IotMonitor() {
           )}
         </div>
       ) : (
-        /* ── DEVICES GRID / CARDS ── */
+        /* ── COMPACT DEVICES GRID (4 CỘT TRÊN DESKTOP) ── */
         <>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
           {filteredDevices.length === 0 ? (
             <div className="col-span-full bg-white p-12 text-center rounded-2xl border border-gray-100 shadow-sm text-gray-500">
               <Cpu size={48} className="mx-auto text-gray-300 mb-3" />
-              <h3 className="font-bold text-gray-800 text-lg">Chưa Có Thiết Bị IoT Nào</h3>
-              <p className="text-sm mt-1">Bấm nút "Đăng ký Máy IoT" để kết nối thiết bị ESP32 đầu tiên.</p>
+              <h3 className="font-bold text-gray-800 text-lg">Không Tìm Thấy Thiết Bị IoT</h3>
+              <p className="text-sm mt-1">Thử đổi bộ lọc trạng thái hoặc từ khóa tìm kiếm.</p>
             </div>
           ) : (
             filteredDevices.map((device) => {
               const tel = device.latestTelemetry;
-              // Dòng máy do backend xác định (cùng logic với cảnh báo lõi lọc); fallback cho API cũ
               const modelKey = (device.serialInfo?.model || device.serialInfo?.productLine || device.serialNumber || '').toUpperCase();
               const isTwoFilter = device.modelConfig
                 ? device.modelConfig.filterCount === 2
@@ -800,356 +820,321 @@ export default function IotMonitor() {
               const filter1Replace = tel?.ppcReplace || (tel as any)?.pcbReplace;
               const filter1Bars = tel?.ppcBars ?? (tel as any)?.pcbBars;
 
-              const tdsQuality = getTdsQuality(tel?.tdsOut);
-              const ppcState = getFilterState(filter1Val, filter1Replace, indicatorType, filter1Bars);
-              const roState = getFilterState(tel?.ro, tel?.roReplace, indicatorType, tel?.roBars);
-              const ctoState = getFilterState(tel?.cto, tel?.ctoReplace, indicatorType, tel?.ctoBars);
+              const ppcState = tel ? getFilterState(filter1Val, filter1Replace, indicatorType, filter1Bars) : null;
+              const roState = tel ? getFilterState(tel.ro, tel.roReplace, indicatorType, tel.roBars) : null;
+              const ctoState = tel && !isTwoFilter ? getFilterState(tel.cto, tel.ctoReplace, indicatorType, tel.ctoBars) : null;
+
+              // Máy đã từng gắn chip kết nối (phân biệt với serial kho chưa gắn chip lần nào)
+              const hasEverConnected = Boolean(device.lastSeenAt || tel);
+              const isChipDisconnected = !device.isOnline && hasEverConnected;
+              const isUartError = tel?.uartOk === false;
+              const isTdsCritical = tel?.tdsOut != null && tel.tdsOut > 100;
+
+              const redReasons: string[] = [];
+              if (isChipDisconnected) redReasons.push('Chip mất kết nối');
+              if (isUartError) redReasons.push('Lỗi UART');
+              if (ppcState?.isCritical) redReasons.push(isTwoFilter ? 'Lõi 1 (PCB) báo đỏ' : 'Lõi 1 (PGP) báo đỏ');
+              if (roState?.isCritical) redReasons.push('Lõi RO báo đỏ');
+              if (ctoState?.isCritical) redReasons.push('Lõi 3 (CTO) báo đỏ');
+              if (isTdsCritical) redReasons.push(`TDS cao (${tel!.tdsOut} ppm)`);
+              if (redReasons.length === 0 && device.unresolvedAlerts > 0 && !device.isMuted) {
+                redReasons.push(`${device.unresolvedAlerts} cảnh báo lỗi`);
+              }
+
+              const isRedCard = redReasons.length > 0;
+              const shortModel = formatShortModel(device.serialInfo, device.modelConfig);
+              const customerName = device.serialInfo?.customerName?.trim() || null;
+              const customerPhone = device.serialInfo?.customerPhone?.trim() || null;
+              const customerLocation = [device.serialInfo?.address?.trim(), device.serialInfo?.province?.trim()]
+                .filter(Boolean)
+                .join(', ');
+
+              const getMiniFilterPillClass = (state: ReturnType<typeof getFilterState> | null) => {
+                if (!state) return 'bg-gray-100 text-gray-500 border-gray-200';
+                if (state.isCritical) return 'bg-rose-600 text-white border-rose-700 font-bold shadow-2xs';
+                if (state.text === 'Sắp thay') return 'bg-amber-100 text-amber-800 border-amber-300 font-bold';
+                return isRedCard
+                  ? 'bg-white/90 text-gray-700 border-rose-200'
+                  : 'bg-slate-50 text-slate-700 border-slate-200';
+              };
 
               return (
                 <div
                   key={device.id}
-                  className="bg-white rounded-2xl border border-gray-100 shadow-xs hover:shadow-md transition-all p-3.5 sm:p-5 flex flex-col justify-between space-y-3.5 sm:space-y-4 relative overflow-hidden group"
+                  onClick={() => handleSelectDevice(device)}
+                  className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 transition-all cursor-pointer relative overflow-hidden ${
+                    isRedCard
+                      ? 'bg-rose-50 border-2 border-rose-400 shadow-sm hover:shadow-md hover:border-rose-500'
+                      : device.isOnline
+                        ? 'bg-white border border-emerald-200/90 shadow-xs hover:shadow-md hover:border-blue-300'
+                        : 'bg-white border border-gray-200/80 shadow-2xs hover:shadow-sm hover:border-gray-300'
+                  }`}
                 >
-                  {/* Top Status Bar */}
-                  <div className="border-b border-gray-100 pb-3 space-y-2.5">
-                    {/* Row 1: Icon + Serial & Model + Online/Offline Pill */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#1B3A6B] text-white flex items-center justify-center font-mono font-bold text-xs shrink-0 shadow-xs">
-                          IoT
+                  <div className="space-y-2.5">
+                    {/* Row 1: Số Serial + Model gọn + Badge kết nối */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <h3
+                            className={`font-bold font-mono tracking-tight text-sm truncate ${
+                              isRedCard ? 'text-rose-950' : 'text-gray-900'
+                            }`}
+                            title={device.serialNumber}
+                          >
+                            {device.serialNumber}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopySerial(e, device.serialNumber)}
+                            className={`p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                              isRedCard
+                                ? 'text-rose-500 hover:bg-rose-100 hover:text-rose-800'
+                                : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700'
+                            }`}
+                            title="Sao chép số Serial"
+                          >
+                            {copiedSerial === device.serialNumber ? (
+                              <Check size={13} className="text-emerald-600" />
+                            ) : (
+                              <Copy size={13} />
+                            )}
+                          </button>
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <h3
-                              className="font-bold text-gray-900 font-mono tracking-tight text-sm sm:text-base truncate cursor-pointer hover:text-blue-700"
-                              onClick={(e) => handleCopySerial(e, device.serialNumber)}
-                              title="Bấm để sao chép số Serial"
-                            >
-                              {device.serialNumber}
-                            </h3>
-                            <button
-                              onClick={(e) => handleCopySerial(e, device.serialNumber)}
-                              className="text-gray-400 hover:text-gray-600 transition-colors p-0.5 rounded cursor-pointer shrink-0"
-                              title="Sao chép Serial"
-                            >
-                              {copiedSerial === device.serialNumber ? (
-                                <Check size={13} className="text-emerald-600" />
-                              ) : (
-                                <Copy size={13} />
-                              )}
-                            </button>
-                          </div>
-                          <p className="text-xs text-gray-500 flex items-center gap-1.5 truncate">
-                            <span className="font-semibold text-blue-800 shrink-0">
-                              {device.serialInfo?.model || 'Máy Lọc Nước Truliva'}
-                            </span>
-                            <span className="text-gray-300">•</span>
-                            <span className="font-mono text-gray-400 text-[11px] shrink-0">
-                              FW {tel?.fw || device.firmwareVersion || '1.2.0'}
-                            </span>
-                          </p>
-                        </div>
+                        {shortModel && (
+                          <span
+                            className={`inline-block text-[11px] font-semibold truncate max-w-full ${
+                              isRedCard ? 'text-rose-700' : 'text-[#1B3A6B]'
+                            }`}
+                          >
+                            {shortModel}
+                          </span>
+                        )}
                       </div>
 
-                      {/* Online / Offline Status Badge */}
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold shrink-0 shadow-2xs ${
-                          device.isOnline
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-gray-100 text-gray-600 border border-gray-200'
-                        }`}
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            device.isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'
-                          }`}
-                        />
-                        {device.isOnline ? 'Online' : 'Offline'}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {device.isMuted && (
+                          <span
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-800 border border-amber-300"
+                            title="Đang tắt thông báo máy này"
+                          >
+                            <BellOff size={11} />
+                          </span>
+                        )}
+                        {device.isOnline && !isUartError ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                            Online
+                          </span>
+                        ) : isUartError ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white whitespace-nowrap shadow-2xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                            Lỗi UART
+                          </span>
+                        ) : isChipDisconnected ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white whitespace-nowrap shadow-2xs">
+                            <WifiOff size={11} className="shrink-0" />
+                            Mất kết nối
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-500 border border-gray-200 whitespace-nowrap">
+                            Chưa gắn chip
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Row 2: Metadata / Hardware Badges (UART, WiFi, Mute, Customer) */}
-                    <div className="flex items-center flex-wrap gap-1.5 text-[11px]">
-                      {tel?.uartOk === false ? (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                          Lỗi UART
-                        </span>
+                    {/* Row 2: Trọng tâm Thông tin Khách hàng & Số điện thoại */}
+                    <div
+                      className={`rounded-xl px-2.5 py-2 border ${
+                        isRedCard
+                          ? 'bg-white/95 border-rose-200/90'
+                          : customerName || customerPhone
+                            ? 'bg-slate-50/90 border-slate-200/70'
+                            : 'bg-gray-50/60 border-dashed border-gray-200'
+                      }`}
+                    >
+                      {customerName || customerPhone ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            {customerPhone ? (
+                              <a
+                                href={`tel:${customerPhone}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1.5 font-mono font-bold text-sm text-[#1B3A6B] hover:text-blue-700 hover:underline min-w-0 truncate"
+                                title={`Gọi ${customerPhone}`}
+                              >
+                                <Phone size={13} className="text-blue-600 shrink-0" />
+                                <span className="truncate">{customerPhone}</span>
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">
+                                <Phone size={12} className="shrink-0" />
+                                Chưa có SĐT
+                              </span>
+                            )}
+
+                            {customerPhone && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleCopyPhone(e, device.id, customerPhone)}
+                                className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors shrink-0 cursor-pointer"
+                                title="Sao chép SĐT khách"
+                              >
+                                {copiedPhoneKey === device.id ? (
+                                  <Check size={12} className="text-emerald-600" />
+                                ) : (
+                                  <Copy size={12} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs text-gray-800 font-semibold min-w-0">
+                            <User size={12} className="text-gray-400 shrink-0" />
+                            <span className="truncate" title={customerName || undefined}>
+                              {customerName || 'Khách hàng'}
+                            </span>
+                          </div>
+
+                          {customerLocation && (
+                            <div
+                              className="flex items-center gap-1.5 text-[11px] text-gray-500 min-w-0"
+                              title={customerLocation}
+                            >
+                              <MapPin size={11} className="text-gray-400 shrink-0" />
+                              <span className="truncate">{customerLocation}</span>
+                            </div>
+                          )}
+                        </div>
                       ) : (
-                        <span className="font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          UART OK
-                        </span>
-                      )}
-
-                      {tel?.rssi != null && (
-                        <span
-                          className="font-semibold px-2 py-0.5 rounded-md bg-gray-50 text-gray-600 border border-gray-200 flex items-center gap-1"
-                          title={`IP: ${tel.ip || 'N/A'}`}
-                        >
-                          <Wifi size={11} className={tel.rssi >= -65 ? 'text-emerald-500' : tel.rssi >= -75 ? 'text-amber-500' : 'text-rose-500'} />
-                          {tel.rssi} dBm
-                        </span>
-                      )}
-
-                      {device.isMuted && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-300">
-                          <BellOff size={11} />
-                          Đã tắt chuông
-                        </span>
-                      )}
-
-                      {device.serialInfo?.customerName && (
-                        <span className="text-gray-500 bg-slate-50 px-2 py-0.5 rounded-md border border-gray-100 font-medium truncate max-w-[200px]" title={device.serialInfo.customerName}>
-                          👤 {device.serialInfo.customerName}
-                          {device.serialInfo.customerPhone ? ` (${device.serialInfo.customerPhone})` : ''}
-                        </span>
+                        <div className="flex items-center gap-1.5 text-xs text-gray-400 py-0.5">
+                          <User size={13} className="shrink-0" />
+                          <span className="truncate">Chưa có thông tin khách hàng</span>
+                        </div>
                       )}
                     </div>
+
+                    {/* Row 3: Lý do báo đỏ (nếu có) + 1 dòng Pill chỉ số mini */}
+                    {isRedCard && (
+                      <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold shadow-2xs">
+                        <AlertTriangle size={13} className="shrink-0" />
+                        <span className="truncate" title={redReasons.join(' • ')}>
+                          {redReasons.join(' • ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {tel && (
+                      <div className="flex items-center flex-wrap gap-1 text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border whitespace-nowrap font-mono font-semibold ${
+                            tel.tdsOut != null && tel.tdsOut > 100
+                              ? 'bg-rose-600 text-white border-rose-700 font-bold'
+                              : tel.tdsOut != null && tel.tdsOut > 50
+                                ? 'bg-amber-100 text-amber-800 border-amber-300 font-bold'
+                                : isRedCard
+                                  ? 'bg-white/90 text-[#1B3A6B] border-rose-200'
+                                  : 'bg-blue-50/80 text-[#1B3A6B] border-blue-100'
+                          }`}
+                        >
+                          TDS {tel.tdsOut != null ? `${tel.tdsOut}` : '--'} ppm
+                        </span>
+
+                        <span
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md border whitespace-nowrap font-mono ${getMiniFilterPillClass(ppcState)}`}
+                          title={`Lõi 1 (${isTwoFilter ? 'PCB' : 'PGP'})`}
+                        >
+                          L1 {filter1Val != null ? `${filter1Val}%` : '--'}
+                        </span>
+
+                        <span
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md border whitespace-nowrap font-mono ${getMiniFilterPillClass(roState)}`}
+                          title="Lõi 2 (Màng RO)"
+                        >
+                          RO {tel.ro != null ? `${tel.ro}%` : '--'}
+                        </span>
+
+                        {!isTwoFilter && (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md border whitespace-nowrap font-mono ${getMiniFilterPillClass(ctoState)}`}
+                            title="Lõi 3 (CTO)"
+                          >
+                            L3 {tel.cto != null ? `${tel.cto}%` : '--'}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* ── HERO METRIC: TDS NƯỚC TINH KHIẾT SAU LỌC ── */}
-                  {tel ? (
-                    <div className="space-y-3 sm:space-y-3.5">
-                      {/* TDS Main Card */}
-                      <div className="p-3 sm:p-4 rounded-xl border bg-gradient-to-br from-blue-50/70 via-white to-blue-50/40 border-blue-100 shadow-2xs">
-                        <div className="flex items-start sm:items-center justify-between gap-2 mb-1.5">
-                          <span className="flex items-center gap-1.5 font-bold text-gray-800 text-xs tracking-tight">
-                            <Droplets size={16} className="text-[#00A3FF] shrink-0" />
-                            <span>TDS Nước Tinh Khiết (Sau RO)</span>
-                          </span>
-                          <span
-                            className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 text-center ${tdsQuality.bg} ${tdsQuality.color} ${tdsQuality.border}`}
-                          >
-                            {tdsQuality.text}
-                          </span>
-                        </div>
-
-                        <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-3xl sm:text-4xl font-black text-[#1B3A6B] tracking-tight font-mono">
-                              {tel.tdsOut != null ? tel.tdsOut : '--'}
-                            </span>
-                            <span className="text-xs sm:text-sm font-bold text-gray-500">PPM</span>
-                          </div>
-                          <p className="text-[10px] sm:text-[11px] text-gray-400 text-right">
-                            Đo tại vòi sau màng RO
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* ── BỘ LÕI LỌC TRULIVA (ĐỘNG 2 LÕI / 3 LÕI THEO DÒNG MÁY) ── */}
-                      <div className="bg-slate-50/90 p-3 sm:p-3.5 rounded-xl border border-gray-100 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-                            <Layers size={14} className="text-[#1B3A6B]" />
-                            Tuổi Thọ {isTwoFilter ? '2' : '3'} Lõi Lọc
-                          </span>
-                          <span className="text-[11px] text-gray-400">Chuẩn máy Truliva</span>
-                        </div>
-
-                        {/* Lõi 1: PCB (dòng 2 lõi UR61096H) hoặc PGP/PPC (dòng 3 lõi UR5676/UR5840) */}
-                        <div className="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-100/90 shadow-2xs space-y-1.5">
-                          <div className="flex items-center justify-between gap-1 text-xs">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="w-5 h-5 rounded-md bg-[#1B3A6B]/10 text-[#1B3A6B] font-bold text-[10px] flex items-center justify-center shrink-0">
-                                1
-                              </span>
-                              <span className="font-bold text-gray-800 text-xs truncate">
-                                Lõi 1 ({isTwoFilter ? 'PCB' : 'PGP'})
-                              </span>
-                              <span className="text-[10px] text-gray-400 truncate">
-                                {isTwoFilter ? '• Lõi phức hợp' : '• Lọc thô'}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="font-extrabold text-xs sm:text-sm text-gray-900 font-mono">
-                                {filter1Val != null ? `${filter1Val}%` : '--%'}
-                              </span>
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${ppcState.bg} ${ppcState.color}`}>
-                                {ppcState.text}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-500 rounded-full ${ppcState.bar}`}
-                              style={{ width: `${Math.min(100, Math.max(0, filter1Val ?? 0))}%` }}
-                            />
-                          </div>
-                          <div className="flex justify-between items-center text-[10px] text-gray-400 px-0.5">
-                            <span>{isTwoFilter ? 'Chu kỳ 6 - 12 tháng' : 'Chu kỳ 6 - 12 tháng'}</span>
-                            <span className="font-medium text-gray-600">({ppcState.indicator})</span>
-                          </div>
-                        </div>
-
-                        {/* Lõi 2: RO */}
-                        <div className="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-100/90 shadow-2xs space-y-1.5">
-                          <div className="flex items-center justify-between gap-1 text-xs">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="w-5 h-5 rounded-md bg-[#00A3FF]/15 text-[#00A3FF] font-bold text-[10px] flex items-center justify-center shrink-0">
-                                2
-                              </span>
-                              <span className="font-bold text-gray-800 text-xs truncate">Lõi 2 (RO)</span>
-                              <span className="text-[10px] text-gray-400 truncate">• Màng RO</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="font-extrabold text-xs sm:text-sm text-gray-900 font-mono">
-                                {tel.ro != null ? `${tel.ro}%` : '--%'}
-                              </span>
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${roState.bg} ${roState.color}`}>
-                                {roState.text}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-500 rounded-full ${roState.bar}`}
-                              style={{ width: `${Math.min(100, Math.max(0, tel.ro ?? 0))}%` }}
-                            />
-                          </div>
-                          <div className="flex justify-between items-center text-[10px] text-gray-400 px-0.5">
-                            <span>{isTwoFilter ? 'Chu kỳ 3 - 8 năm' : 'Chu kỳ 24 - 36 tháng'}</span>
-                            <span className="font-medium text-gray-600">({roState.indicator})</span>
-                          </div>
-                        </div>
-
-                        {/* Lõi 3: CTO (Chỉ hiển thị cho Dòng 3 lõi; ẩn trên dòng 2 lõi UR61096H) */}
-                        {!isTwoFilter && (
-                          <div className="p-2 sm:p-2.5 rounded-xl bg-white border border-gray-100/90 shadow-2xs space-y-1.5">
-                            <div className="flex items-center justify-between gap-1 text-xs">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="w-5 h-5 rounded-md bg-amber-500/15 text-amber-700 font-bold text-[10px] flex items-center justify-center shrink-0">
-                                  3
-                                </span>
-                                <span className="font-bold text-gray-800 text-xs truncate">Lõi 3 (CTO)</span>
-                                <span className="text-[10px] text-gray-400 truncate">• Than hoạt tính</span>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="font-extrabold text-xs sm:text-sm text-gray-900 font-mono">
-                                  {tel.cto != null ? `${tel.cto}%` : '--%'}
-                                </span>
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${ctoState.bg} ${ctoState.color}`}>
-                                  {ctoState.text}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-500 rounded-full ${ctoState.bar}`}
-                                style={{ width: `${Math.min(100, Math.max(0, tel.cto ?? 0))}%` }}
-                              />
-                            </div>
-                            <div className="flex justify-between items-center text-[10px] text-gray-400 px-0.5">
-                              <span>Chu kỳ 6 - 12 tháng</span>
-                              <span className="font-medium text-gray-600">({ctoState.indicator})</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-8 text-center text-gray-400 bg-gray-50 rounded-xl text-xs flex flex-col items-center gap-2">
-                      <Radio size={24} className="text-gray-300 animate-pulse" />
-                      <span>Chờ thiết bị gửi dữ liệu cảm biến đầu tiên...</span>
-                    </div>
-                  )}
-
-                  {/* Unresolved Alerts Badge if any */}
-                  {device.unresolvedAlerts > 0 && (
-                    <div className="bg-rose-50 border border-rose-200 text-rose-900 text-xs p-2.5 rounded-xl font-semibold flex items-center justify-between gap-2 shadow-2xs">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <AlertTriangle size={15} className="text-rose-600 shrink-0 animate-pulse" />
-                        <span className="truncate">
-                          Có <strong className="text-rose-950 font-bold">{device.unresolvedAlerts}</strong> cảnh báo chưa xử lý
-                        </span>
-                      </span>
-                      {canControl && (
-                      <button
-                        onClick={() => handleResolveAllAlerts(device.serialNumber)}
-                        disabled={resolvingAll}
-                        className="text-[11px] font-bold text-rose-700 hover:text-rose-900 bg-white hover:bg-rose-100/70 border border-rose-200 px-2.5 py-1 rounded-lg shrink-0 cursor-pointer shadow-2xs transition-colors"
-                        title="Đánh dấu đã giải quyết tất cả cảnh báo của máy này"
-                      >
-                        Đã xử lý xong
-                      </button>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Footer Info & Actions */}
-                  <div className="pt-3 border-t border-gray-100 space-y-2.5">
-                    {/* Metadata Row: Last seen & Uptime */}
-                    <div className="flex items-center justify-between text-[11px] text-gray-400 px-0.5">
-                      <span className="flex items-center gap-1">
-                        <Clock size={12} className="text-gray-400 shrink-0" />
-                        <span>
-                          {device.lastSeenAt
-                            ? new Date(device.lastSeenAt).toLocaleTimeString('vi-VN', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                second: '2-digit',
-                              })
-                            : 'Chưa online'}
-                        </span>
-                      </span>
-                      <span className="font-mono text-gray-500">
-                        Uptime: <strong className="text-gray-700 font-semibold">{formatUptime(tel?.uptime)}</strong>
-                      </span>
-                    </div>
-
-                    {/* Actions Row: 3 Touch-Friendly Buttons */}
-                    <div className={`grid ${canControl ? 'grid-cols-3' : 'grid-cols-1'} gap-1.5 sm:gap-2`}>
-                      {canControl && (
+                  {/* Row 4: Thanh nút thao tác gọn 1 hàng */}
+                  <div
+                    className={`pt-2 border-t flex items-center gap-1.5 ${
+                      isRedCard ? 'border-rose-200/80' : 'border-gray-100'
+                    }`}
+                  >
+                    {canControl && (
                       <>
-                      <button
-                        onClick={() => handleToggleMute(device.serialNumber, !!device.isMuted)}
-                        disabled={mutingSerial === device.serialNumber}
-                        className={`font-semibold py-2 px-1 rounded-xl transition-all flex items-center justify-center gap-1 text-xs cursor-pointer active:scale-95 border ${
-                          device.isMuted
-                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                            : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
-                        }`}
-                        title={device.isMuted ? 'Bấm để bật lại thông báo' : 'Bấm để tắt thông báo (tránh spam)'}
-                      >
-                        {mutingSerial === device.serialNumber ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : device.isMuted ? (
-                          <>
-                            <Bell size={13} className="text-amber-700 shrink-0" />
-                            <span className="truncate">Bật chuông</span>
-                          </>
-                        ) : (
-                          <>
-                            <BellOff size={13} className="text-gray-500 shrink-0" />
-                            <span className="truncate">Tắt chuông</span>
-                          </>
-                        )}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleMute(device.serialNumber, !!device.isMuted);
+                          }}
+                          disabled={mutingSerial === device.serialNumber}
+                          className={`w-9 h-9 rounded-xl transition-all flex items-center justify-center shrink-0 cursor-pointer active:scale-95 border ${
+                            device.isMuted
+                              ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300'
+                              : isRedCard
+                                ? 'bg-white hover:bg-rose-100 text-gray-700 border-rose-200'
+                                : 'bg-gray-50 hover:bg-gray-100 text-gray-600 border-gray-200'
+                          }`}
+                          title={device.isMuted ? 'Bật lại chuông thông báo' : 'Tắt chuông thông báo máy này'}
+                        >
+                          {mutingSerial === device.serialNumber ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : device.isMuted ? (
+                            <Bell size={14} className="text-amber-700" />
+                          ) : (
+                            <BellOff size={14} />
+                          )}
+                        </button>
 
-                      <button
-                        onClick={() => {
-                          setCommandDevice(device);
-                          setSelectedCommand('set_interval');
-                          setCommandParam(String(tel?.interval || 120));
-                          setShowCommandModal(true);
-                        }}
-                        className="bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border border-blue-200 font-semibold py-2 px-1 rounded-xl transition-all flex items-center justify-center gap-1 text-xs cursor-pointer active:scale-95"
-                      >
-                        <Send size={13} className="shrink-0" />
-                        <span className="truncate">Gửi lệnh</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCommandDevice(device);
+                            setSelectedCommand('set_interval');
+                            setCommandParam(String(tel?.interval || 120));
+                            setShowCommandModal(true);
+                          }}
+                          className={`w-9 h-9 rounded-xl transition-all flex items-center justify-center shrink-0 cursor-pointer active:scale-95 border ${
+                            isRedCard
+                              ? 'bg-white hover:bg-rose-100 text-[#1B3A6B] border-rose-200'
+                              : 'bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border-blue-200'
+                          }`}
+                          title="Gửi lệnh điều khiển từ xa"
+                        >
+                          <Send size={14} />
+                        </button>
                       </>
-                      )}
+                    )}
 
-                      <button
-                        onClick={() => handleSelectDevice(device)}
-                        className="bg-[#1B3A6B] hover:bg-[#2A518E] text-white font-semibold py-2 px-1 rounded-xl transition-all flex items-center justify-center gap-1 text-xs cursor-pointer shadow-2xs active:scale-95"
-                      >
-                        <span className="truncate">Chi tiết</span>
-                        <ChevronRight size={13} className="shrink-0" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectDevice(device);
+                      }}
+                      className={`flex-1 h-9 px-3 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer shadow-2xs active:scale-[0.98] ${
+                        isRedCard
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : 'bg-[#1B3A6B] hover:bg-[#2A518E] text-white'
+                      }`}
+                    >
+                      <span className="whitespace-nowrap">Xem chi tiết</span>
+                      <ChevronRight size={14} className="shrink-0" />
+                    </button>
                   </div>
                 </div>
               );
@@ -1202,7 +1187,25 @@ export default function IotMonitor() {
       )}
 
       {/* ── MODAL 1: DEVICE TELEMETRY DETAIL & CHART ── */}
-      {selectedDevice && (
+      {selectedDevice && (() => {
+        const detailTel = selectedDevice.latestTelemetry;
+        const detailModelKey = (selectedDevice.serialInfo?.model || selectedDevice.serialInfo?.productLine || selectedDevice.serialNumber || '').toUpperCase();
+        const detailIsTwoFilter = selectedDevice.modelConfig
+          ? selectedDevice.modelConfig.filterCount === 2
+          : detailModelKey.includes('61096') || (detailTel?.cto == null && (detailTel?.ppc != null || (detailTel as any)?.pcb != null));
+        const detailIndicatorType: 'BARS' | 'LIGHT' = detailIsTwoFilter ? 'LIGHT' : 'BARS';
+        const detailF1Val = detailTel?.ppc ?? (detailTel as any)?.pcb;
+        const detailF1Replace = detailTel?.ppcReplace || (detailTel as any)?.pcbReplace;
+        const detailF1Bars = detailTel?.ppcBars ?? (detailTel as any)?.pcbBars;
+        const detailPpc = getFilterState(detailF1Val, detailF1Replace, detailIndicatorType, detailF1Bars);
+        const detailRo = getFilterState(detailTel?.ro, detailTel?.roReplace, detailIndicatorType, detailTel?.roBars);
+        const detailCto = getFilterState(detailTel?.cto, detailTel?.ctoReplace, detailIndicatorType, detailTel?.ctoBars);
+        const detailShortModel = formatShortModel(selectedDevice.serialInfo, selectedDevice.modelConfig);
+        const detailLocation = [selectedDevice.serialInfo?.address?.trim(), selectedDevice.serialInfo?.province?.trim()]
+          .filter(Boolean)
+          .join(', ');
+
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl border-t-4 border-[#1B3A6B] flex flex-col max-h-[90vh]">
             {/* Header */}
@@ -1214,52 +1217,80 @@ export default function IotMonitor() {
                 <div className="min-w-0">
                   <h2 className="font-bold text-gray-900 text-sm sm:text-lg flex items-center gap-1.5 flex-wrap">
                     <span className="font-mono truncate">{selectedDevice.serialNumber}</span>
+                    {detailShortModel && (
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-blue-50 text-[#1B3A6B] border border-blue-100 font-semibold">
+                        {detailShortModel}
+                      </span>
+                    )}
                     <span
                       className={`text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-bold ${
                         selectedDevice.isOnline
                           ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-gray-200 text-gray-700'
+                          : selectedDevice.lastSeenAt
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-gray-200 text-gray-700'
                       }`}
                     >
-                      {selectedDevice.isOnline ? 'Online' : 'Offline'}
+                      {selectedDevice.isOnline ? 'Online' : selectedDevice.lastSeenAt ? 'Mất kết nối' : 'Chưa gắn chip'}
                     </span>
                   </h2>
-                  <p className="text-xs text-gray-500 truncate">
-                    {selectedDevice.serialInfo?.model || 'Máy Lọc Nước Truliva'}
-                    {selectedDevice.serialInfo?.customerName ? ` • KH: ${selectedDevice.serialInfo.customerName}` : ''}
+                  <p className="text-xs text-gray-500 truncate mt-0.5">
+                    FW {detailTel?.fw || selectedDevice.firmwareVersion || '1.2.0'}
+                    {selectedDevice.lastSeenAt
+                      ? ` • Cập nhật: ${new Date(selectedDevice.lastSeenAt).toLocaleString('vi-VN')}`
+                      : ' • Chưa nhận dữ liệu từ chip'}
+                    {detailTel?.uptime != null ? ` • Uptime: ${formatUptime(detailTel.uptime)}` : ''}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
                 {canControl && (
-                <button
-                  onClick={() => handleToggleMute(selectedDevice.serialNumber, !!selectedDevice.isMuted)}
-                  disabled={mutingSerial === selectedDevice.serialNumber}
-                  className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer flex-1 sm:flex-initial justify-center ${
-                    selectedDevice.isMuted
-                      ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'
-                      : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'
-                  }`}
-                  title={selectedDevice.isMuted ? 'Bấm để bật lại nhận cảnh báo' : 'Bấm để tắt thông báo cảnh báo máy này'}
-                >
-                  {mutingSerial === selectedDevice.serialNumber ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : selectedDevice.isMuted ? (
-                    <>
-                      <BellOff size={13} className="text-amber-700" />
-                      <span>Đã tắt (Bật lại)</span>
-                    </>
-                  ) : (
-                    <>
-                      <BellOff size={13} className="text-gray-500" />
-                      <span>Tắt thông báo</span>
-                    </>
-                  )}
-                </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCommandDevice(selectedDevice);
+                        setSelectedCommand('set_interval');
+                        setCommandParam(String(detailTel?.interval || 120));
+                        setShowCommandModal(true);
+                      }}
+                      className="px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border border-blue-200 transition-colors flex items-center gap-1.5 cursor-pointer flex-1 sm:flex-initial justify-center"
+                    >
+                      <Send size={13} />
+                      <span>Gửi lệnh</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMute(selectedDevice.serialNumber, !!selectedDevice.isMuted)}
+                      disabled={mutingSerial === selectedDevice.serialNumber}
+                      className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer flex-1 sm:flex-initial justify-center ${
+                        selectedDevice.isMuted
+                          ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'
+                          : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'
+                      }`}
+                      title={selectedDevice.isMuted ? 'Bấm để bật lại nhận cảnh báo' : 'Bấm để tắt thông báo cảnh báo máy này'}
+                    >
+                      {mutingSerial === selectedDevice.serialNumber ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : selectedDevice.isMuted ? (
+                        <>
+                          <Bell size={13} className="text-amber-700" />
+                          <span>Bật chuông</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellOff size={13} className="text-gray-500" />
+                          <span>Tắt chuông</span>
+                        </>
+                      )}
+                    </button>
+                  </>
                 )}
 
                 <button
+                  type="button"
                   onClick={() => setSelectedDevice(null)}
                   className="w-8 h-8 rounded-full bg-gray-200 hover:bg-gray-300 flex items-center justify-center text-gray-600 transition-colors cursor-pointer shrink-0"
                 >
@@ -1269,14 +1300,141 @@ export default function IotMonitor() {
             </div>
 
             {/* Content */}
-            <div className="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-6">
+            <div className="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5">
+              {/* Khối Thông Tin Khách Hàng & Cảnh Báo Mở */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1">Khách Hàng</span>
+                  <p className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                    <User size={14} className="text-[#1B3A6B] shrink-0" />
+                    <span className="truncate">{selectedDevice.serialInfo?.customerName || 'Chưa cập nhật'}</span>
+                  </p>
+                </div>
+
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1">Số Điện Thoại</span>
+                  {selectedDevice.serialInfo?.customerPhone ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={`tel:${selectedDevice.serialInfo.customerPhone}`}
+                        className="text-sm font-mono font-bold text-[#1B3A6B] hover:underline flex items-center gap-1.5"
+                      >
+                        <Phone size={14} className="text-blue-600 shrink-0" />
+                        {selectedDevice.serialInfo.customerPhone}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyPhone(e, `modal-${selectedDevice.id}`, selectedDevice.serialInfo!.customerPhone!)}
+                        className="text-xs px-2 py-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-600 flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedPhoneKey === `modal-${selectedDevice.id}` ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                        Copy
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-400">Chưa có SĐT</p>
+                  )}
+                </div>
+
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1">Địa Chỉ</span>
+                  <p className="text-xs font-medium text-gray-700 flex items-start gap-1.5">
+                    <MapPin size={14} className="text-gray-400 shrink-0 mt-0.5" />
+                    <span className="line-clamp-2">{detailLocation || 'Chưa cập nhật địa chỉ'}</span>
+                  </p>
+                </div>
+              </div>
+
+              {selectedDevice.unresolvedAlerts > 0 && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-900 text-xs p-3 rounded-xl font-semibold flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle size={16} className="text-rose-600 shrink-0" />
+                    <span>Thiết bị đang có <strong>{selectedDevice.unresolvedAlerts}</strong> cảnh báo chưa xử lý.</span>
+                  </span>
+                  {canControl && (
+                    <button
+                      type="button"
+                      onClick={() => handleResolveAllAlerts(selectedDevice.serialNumber)}
+                      disabled={resolvingAll}
+                      className="text-xs font-bold text-rose-700 bg-white hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-lg shrink-0 cursor-pointer"
+                    >
+                      Đã xử lý xong
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Chỉ số trực tiếp hiện tại (TDS & Chi tiết từng lõi lọc) */}
+              {detailTel && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-3">
+                    <span className="text-[11px] font-bold text-gray-600 flex items-center gap-1">
+                      <Droplets size={13} className="text-[#00A3FF]" />
+                      TDS Sau RO
+                    </span>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span className="text-2xl font-black font-mono text-[#1B3A6B]">
+                        {detailTel.tdsOut != null ? detailTel.tdsOut : '--'}
+                      </span>
+                      <span className="text-xs font-bold text-gray-500">ppm</span>
+                    </div>
+                  </div>
+
+                  <div className={`rounded-xl p-3 border ${detailPpc.isCritical ? 'bg-rose-50 border-rose-300' : 'bg-white border-gray-200'}`}>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-gray-700">Lõi 1 ({detailIsTwoFilter ? 'PCB' : 'PGP'})</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${detailPpc.bg} ${detailPpc.color}`}>{detailPpc.text}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-lg font-extrabold font-mono text-gray-900">{detailF1Val != null ? `${detailF1Val}%` : '--'}</span>
+                      <span className="text-[11px] text-gray-500">{detailPpc.indicator}</span>
+                    </div>
+                    <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden mt-1.5">
+                      <div className={`h-full rounded-full ${detailPpc.bar}`} style={{ width: `${Math.min(100, Math.max(0, detailF1Val ?? 0))}%` }} />
+                    </div>
+                  </div>
+
+                  <div className={`rounded-xl p-3 border ${detailRo.isCritical ? 'bg-rose-50 border-rose-300' : 'bg-white border-gray-200'}`}>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-gray-700">Lõi 2 (RO)</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${detailRo.bg} ${detailRo.color}`}>{detailRo.text}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-lg font-extrabold font-mono text-gray-900">{detailTel.ro != null ? `${detailTel.ro}%` : '--'}</span>
+                      <span className="text-[11px] text-gray-500">{detailRo.indicator}</span>
+                    </div>
+                    <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden mt-1.5">
+                      <div className={`h-full rounded-full ${detailRo.bar}`} style={{ width: `${Math.min(100, Math.max(0, detailTel.ro ?? 0))}%` }} />
+                    </div>
+                  </div>
+
+                  {!detailIsTwoFilter && (
+                    <div className={`rounded-xl p-3 border ${detailCto.isCritical ? 'bg-rose-50 border-rose-300' : 'bg-white border-gray-200'}`}>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-gray-700">Lõi 3 (CTO)</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${detailCto.bg} ${detailCto.color}`}>{detailCto.text}</span>
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-lg font-extrabold font-mono text-gray-900">{detailTel.cto != null ? `${detailTel.cto}%` : '--'}</span>
+                        <span className="text-[11px] text-gray-500">{detailCto.indicator}</span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden mt-1.5">
+                        <div className={`h-full rounded-full ${detailCto.bar}`} style={{ width: `${Math.min(100, Math.max(0, detailTel.cto ?? 0))}%` }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {loadingTelemetry ? (
                 <div className="py-12 text-center text-gray-400">
                   <Loader2 className="animate-spin mx-auto text-[#1B3A6B] mb-2" size={32} />
                   <p className="text-xs font-semibold">Đang tải lịch sử telemetry...</p>
                 </div>
               ) : deviceTelemetry.length === 0 ? (
-                <div className="py-12 text-center text-gray-400">Chưa có bản ghi telemetry nào</div>
+                <div className="py-10 text-center text-gray-400 bg-gray-50 rounded-xl border border-gray-100 text-sm">
+                  Chưa có lịch sử bản ghi telemetry nào cho thiết bị này.
+                </div>
               ) : (
                 <>
                   {/* Chart Selection Tabs */}
@@ -1284,23 +1442,25 @@ export default function IotMonitor() {
                     <div className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center sm:gap-2">
                       <button
                         onClick={() => setModalChartTab('tds')}
-                        className={`px-2.5 py-1.5 sm:px-3 text-xs font-bold rounded-lg transition-all text-center justify-center ${
+                        className={`px-2.5 py-1.5 sm:px-3 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                           modalChartTab === 'tds'
                             ? 'bg-[#1B3A6B] text-white'
                             : 'text-gray-600 hover:bg-gray-100'
                         }`}
                       >
-                        💧 Biểu Đồ TDS
+                        <Droplets size={13} />
+                        Biểu Đồ TDS
                       </button>
                       <button
                         onClick={() => setModalChartTab('filters')}
-                        className={`px-2.5 py-1.5 sm:px-3 text-xs font-bold rounded-lg transition-all text-center justify-center ${
+                        className={`px-2.5 py-1.5 sm:px-3 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                           modalChartTab === 'filters'
                             ? 'bg-[#1B3A6B] text-white'
                             : 'text-gray-600 hover:bg-gray-100'
                         }`}
                       >
-                        📊 3 Lõi Lọc (%)
+                        <Layers size={13} />
+                        Lịch Sử Lõi Lọc (%)
                       </button>
                     </div>
                     <span className="text-[11px] sm:text-xs text-gray-400 text-right">
@@ -1514,7 +1674,8 @@ export default function IotMonitor() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ── MODAL 2: REGISTER NEW IOT DEVICE ── */}
       {showAddModal && (

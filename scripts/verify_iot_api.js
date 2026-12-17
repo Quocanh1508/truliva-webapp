@@ -27,9 +27,9 @@ async function main() {
   const dbName = new URL(process.env.DATABASE_URL).pathname.slice(1);
   console.log(`DB: ${dbName} · API: ${BASE}`);
 
-  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, select: { id: true, username: true, role: true, group: true } });
+  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, select: { id: true, username: true, role: true, group: true, tokenVersion: true } });
   if (!admin) throw new Error('Không tìm thấy tài khoản ADMIN đang hoạt động');
-  const signFor = (u) => jwt.sign({ id: u.id, role: u.role, group: u.group }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const signFor = (u) => jwt.sign({ id: u.id, role: u.role, group: u.group, tv: u.tokenVersion ?? 0 }, process.env.JWT_SECRET, { expiresIn: '5m' });
   const callAs = (tok) => async (p, opts = {}) => {
     const r = await fetch(BASE + p, { ...opts, headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
     return { status: r.status, body: await r.json().catch(() => null) };
@@ -77,7 +77,7 @@ async function main() {
   }
 
   // Mục 5: phân quyền theo feature key
-  const noPermUser = await prisma.user.findFirst({ where: { role: { in: ['KTV', 'SALER', 'STAFF'] }, isActive: true, NOT: { group: 'CUSTOMER' } }, select: { id: true, role: true, group: true } });
+  const noPermUser = await prisma.user.findFirst({ where: { role: { in: ['KTV', 'SALER', 'STAFF'] }, isActive: true, NOT: { group: 'CUSTOMER' } }, select: { id: true, role: true, group: true, tokenVersion: true } });
   if (noPermUser) {
     const as = callAs(signFor(noPermUser));
     const r1 = await as('/devices');
@@ -85,7 +85,7 @@ async function main() {
     const r2 = await as(`/devices/${encodeURIComponent(d0?.serialNumber || 'X')}/command`, { method: 'POST', body: JSON.stringify({ command: 'ping' }) });
     check(r2.status === 403, `  ${noPermUser.role} gửi lệnh → 403 (${r2.status})`);
   }
-  const devUser = await prisma.user.findFirst({ where: { role: 'DEV', isActive: true }, select: { id: true, role: true, group: true } });
+  const devUser = await prisma.user.findFirst({ where: { role: 'DEV', isActive: true }, select: { id: true, role: true, group: true, tokenVersion: true } });
   if (devUser) {
     const r = await callAs(signFor(devUser))('/devices');
     check(r.status === 200, `  DEV xem /devices → 200 (${r.status})`);

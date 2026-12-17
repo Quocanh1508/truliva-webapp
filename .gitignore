@@ -33,3 +33,5 @@ BAO_CAO_*.md
 *security-report*.md
 SECURITY_AUDIT_REPORT.md
 *.tsbuildinfo
+__pycache__/
+*.pyc

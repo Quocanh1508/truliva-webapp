@@ -88,10 +88,11 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
     if (pct == null && !isReplace) {
       return {
         val: null as number | null,
-        label: 'Chưa có dữ liệu',
+        isCritical: false,
+        label: '',
         color: 'bg-slate-300',
         textColor: 'text-slate-400',
-        badgeClass: 'bg-slate-50 text-slate-500 border-slate-200',
+        badgeClass: '',
         indicatorText: '--',
         indicatorClass: 'text-slate-400 font-medium',
         barsDisplay: ''
@@ -102,6 +103,7 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
     if (isReplace || val < (isLight ? 10 : 3)) {
       return { 
         val,
+        isCritical: true,
         label: 'Cần thay', 
         color: 'bg-rose-500', 
         textColor: 'text-rose-600',
@@ -114,10 +116,11 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
     if (isLight ? val <= 25 : val < 25) {
       return {
         val,
-        label: 'Sắp thay',
+        isCritical: false,
+        label: '',
         color: 'bg-amber-500', 
         textColor: 'text-amber-600',
-        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+        badgeClass: '',
         indicatorText: indicatorType === 'LIGHT' ? 'Sáng đèn trắng' : '1 vạch xanh',
         indicatorClass: 'text-amber-700 font-semibold',
         barsDisplay: indicatorType === 'LIGHT' ? 'Sáng đèn trắng' : '(1/4 vạch)'
@@ -126,10 +129,11 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
     const calcBars = customBars ?? (val >= 75 ? 4 : (val >= 50 ? 3 : 2));
     return {
       val,
-      label: 'Đang tốt',
+      isCritical: false,
+      label: '',
       color: 'bg-emerald-500', 
       textColor: 'text-emerald-600',
-      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      badgeClass: '',
       indicatorText: indicatorType === 'LIGHT' ? 'Sáng đèn trắng' : `${calcBars} vạch xanh`,
       indicatorClass: 'text-emerald-700 font-semibold',
       barsDisplay: indicatorType === 'LIGHT' ? 'Sáng đèn trắng' : `(${calcBars}/4 vạch)`
@@ -300,23 +304,19 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
 
             <div className="flex items-center justify-between text-xs pt-1.5 border-t border-sky-100/80">
               <span className="text-slate-600 font-semibold">Lõi RO còn lại</span>
-              <div className="flex items-baseline space-x-1.5">
-                <span className={`text-xl font-black tabular-num ${roHealth.val != null ? 'text-emerald-600' : 'text-slate-400'}`}>{pctText(roHealth.val)}</span>
-                <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  Chuẩn tinh khiết
-                </span>
-              </div>
+              <span className={`text-xl font-black tabular-num ${roHealth.isCritical ? 'text-rose-600' : roHealth.val != null ? 'text-emerald-600' : 'text-slate-400'}`}>
+                {pctText(roHealth.val)}
+              </span>
             </div>
           </div>
 
           {/* ── BẢNG HIỂN THỊ LÕI LỌC CHUYÊN NGHIỆP (ĐỘNG THEO DÒNG MÁY 2 LÕI / 3 LÕI) ── */}
           <div data-tour="device-filters" className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
               <div className="flex items-center space-x-1.5 text-xs font-black text-slate-800 uppercase tracking-tight whitespace-nowrap">
                 <Layers size={14} className="text-[#1B3A6B] shrink-0" />
                 <span>Tuổi Thọ {isTwoFilter ? '2' : '3'} Lõi Lọc</span>
               </div>
-              <span className="text-[10px] text-slate-400 font-bold whitespace-nowrap">Đo thời gian thực</span>
             </div>
 
             {/* Lõi 1: PCB (dòng 2 lõi UR61096H) hoặc PGP (dòng 3 lõi UR5676/UR5840) */}
@@ -336,11 +336,15 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
                   </div>
                 </div>
 
-                <div className="shrink-0 text-right">
-                  <div className="font-black text-sm text-slate-900 leading-none tabular-num">{pctText(filter1Health.val)}</div>
-                  <span className={`inline-flex items-center justify-center mt-1 text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${filter1Health.badgeClass}`}>
-                    {filter1Health.label}
-                  </span>
+                <div className="shrink-0 flex items-center gap-1.5">
+                  {filter1Health.isCritical && (
+                    <span className={`inline-flex items-center justify-center text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${filter1Health.badgeClass}`}>
+                      {filter1Health.label}
+                    </span>
+                  )}
+                  <div className={`font-black text-base leading-none tabular-num ${filter1Health.isCritical ? 'text-rose-600' : 'text-slate-900'}`}>
+                    {pctText(filter1Health.val)}
+                  </div>
                 </div>
               </div>
 
@@ -369,19 +373,22 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
                     2
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h4 className="font-extrabold text-xs text-slate-900 leading-none flex items-center gap-1">
-                      <span>Lõi 2 (RO)</span>
-                      <span className="text-[9px] bg-sky-100 text-[#0284C7] px-1.5 py-0.2 rounded font-bold shrink-0">Trọng tâm</span>
+                    <h4 className="font-extrabold text-xs text-slate-900 leading-none">
+                      Lõi 2 (RO)
                     </h4>
                     <p className="text-[10px] text-slate-400 mt-1">Màng lọc tinh RO 0.0001µm</p>
                   </div>
                 </div>
 
-                <div className="shrink-0 text-right">
-                  <div className="font-black text-sm text-sky-700 leading-none tabular-num">{pctText(roHealth.val)}</div>
-                  <span className={`inline-flex items-center justify-center mt-1 text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${roHealth.badgeClass}`}>
-                    {roHealth.label}
-                  </span>
+                <div className="shrink-0 flex items-center gap-1.5">
+                  {roHealth.isCritical && (
+                    <span className={`inline-flex items-center justify-center text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${roHealth.badgeClass}`}>
+                      {roHealth.label}
+                    </span>
+                  )}
+                  <div className={`font-black text-base leading-none tabular-num ${roHealth.isCritical ? 'text-rose-600' : 'text-sky-700'}`}>
+                    {pctText(roHealth.val)}
+                  </div>
                 </div>
               </div>
 
@@ -420,11 +427,15 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
                     </div>
                   </div>
 
-                  <div className="shrink-0 text-right">
-                    <div className="font-black text-sm text-slate-900 leading-none tabular-num">{pctText(ctoHealth.val)}</div>
-                    <span className={`inline-flex items-center justify-center mt-1 text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${ctoHealth.badgeClass}`}>
-                      {ctoHealth.label}
-                    </span>
+                  <div className="shrink-0 flex items-center gap-1.5">
+                    {ctoHealth.isCritical && (
+                      <span className={`inline-flex items-center justify-center text-[9px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${ctoHealth.badgeClass}`}>
+                        {ctoHealth.label}
+                      </span>
+                    )}
+                    <div className={`font-black text-base leading-none tabular-num ${ctoHealth.isCritical ? 'text-rose-600' : 'text-slate-900'}`}>
+                      {pctText(ctoHealth.val)}
+                    </div>
                   </div>
                 </div>
 

@@ -106,17 +106,55 @@ router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async
     } else if (status === 'offline') {
       where.isOnline = false;
     } else if (status === 'alerts') {
-      where.alerts = { some: { isResolved: false } };
+      // Khớp toàn bộ thẻ báo đỏ trên UI: có cảnh báo mở, máy đã gắn chip bị mất kết nối mạng, lỗi UART, lõi lọc báo đỏ hoặc TDS > 100
+      const redDeviceRows = await prisma.$queryRaw<{ id: string }[]>`
+        SELECT d.id
+        FROM iot_devices d
+        LEFT JOIN serials s ON s.serial_number = d.serial_number
+        WHERE (${includeArchived}::boolean = true OR d.is_archived = false)
+          AND (
+            (d.is_online = false AND d.last_seen_at IS NOT NULL)
+            OR (d.latest_payload->>'uart_ok') = 'false'
+            OR (d.latest_payload->>'ppc_replace') = 'true'
+            OR (d.latest_payload->>'pcb_replace') = 'true'
+            OR (d.latest_payload->>'ro_replace') = 'true'
+            OR (d.latest_payload->>'cto_replace') = 'true'
+            OR (
+              COALESCE(s.model, s.product_line, d.serial_number, '') ILIKE '%61096%'
+              AND (
+                ((d.latest_payload->>'ppc') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'ppc')::numeric < 10)
+                OR ((d.latest_payload->>'pcb') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'pcb')::numeric < 10)
+                OR ((d.latest_payload->>'ro') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'ro')::numeric < 10)
+              )
+            )
+            OR ((d.latest_payload->>'ppc') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'ppc')::numeric < 3)
+            OR ((d.latest_payload->>'pcb') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'pcb')::numeric < 10)
+            OR ((d.latest_payload->>'ro') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'ro')::numeric < 3)
+            OR (
+              NOT (COALESCE(s.model, s.product_line, d.serial_number, '') ILIKE '%61096%')
+              AND ((d.latest_payload->>'cto') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'cto')::numeric < 3)
+            )
+            OR ((d.latest_payload->>'tdsOut') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'tdsOut')::numeric > 100)
+            OR ((d.latest_payload->>'tds_out') ~ '^[0-9]+(\.[0-9]+)?$' AND (d.latest_payload->>'tds_out')::numeric > 100)
+            OR EXISTS (
+              SELECT 1 FROM iot_alerts a
+              WHERE a.device_id = d.id AND a.is_resolved = false
+            )
+          )
+      `;
+      where.id = { in: redDeviceRows.map((r) => r.id) };
     }
 
     if (search) {
-      // Tìm thêm trong bảng Serial (theo tên khách, SĐT, model, dòng máy)
+      // Tìm thêm trong bảng Serial (theo tên khách, SĐT, địa chỉ, model, dòng máy)
       const matchedSerials = await prisma.serial.findMany({
         where: {
           OR: [
             { serialNumber: { contains: search, mode: 'insensitive' } },
             { customerName: { contains: search, mode: 'insensitive' } },
             { customerPhone: { contains: search } },
+            { address: { contains: search, mode: 'insensitive' } },
+            { province: { contains: search, mode: 'insensitive' } },
             { model: { contains: search, mode: 'insensitive' } },
             { productLine: { contains: search, mode: 'insensitive' } },
           ],
@@ -167,6 +205,8 @@ router.get('/devices', requireAuth, requirePermission('IOT_MONITOR_VIEW'), async
               productLine: true,
               customerName: true,
               customerPhone: true,
+              address: true,
+              province: true,
               status: true,
               activationDate: true,
             },
@@ -281,6 +321,8 @@ router.get('/devices/:serialNumber', requireAuth, requirePermission('IOT_MONITOR
         productLine: true,
         customerName: true,
         customerPhone: true,
+        address: true,
+        province: true,
         status: true,
         activationDate: true,
       }
