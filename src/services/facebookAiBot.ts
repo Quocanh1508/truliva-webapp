@@ -36,6 +36,8 @@ const humanHandoverUntil = new Map<string, number>();
 const recentBotMessageIds = new Set<string>();
 const recentBotOutboundTexts = new Map<string, Array<{ normText: string; sentAt: number }>>();
 const recentGlobalBotTexts: Array<{ normText: string; sentAt: number }> = [];
+// Echo của ảnh không có chữ và có thể về trước khi Graph API trả message_id: đếm số ảnh bot sắp gửi cho từng khách
+const pendingBotImageEchoes = new Map<string, number[]>();
 const processedCommentIds = new Map<string, number>();
 const COMMENT_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
 
@@ -96,6 +98,23 @@ function recordBotOutboundMessageId(messageId?: string): void {
   }, BOT_ECHO_TRACK_TTL_MS).unref?.();
 }
 
+function recordBotImagePreSend(recipientId: string): void {
+  const now = Date.now();
+  const list = (pendingBotImageEchoes.get(recipientId) || []).filter((t) => now - t < BOT_ECHO_TRACK_TTL_MS);
+  list.push(now);
+  pendingBotImageEchoes.set(recipientId, list);
+}
+
+/** Echo chỉ có ảnh, không chữ, khớp 1 lượt bot vừa gửi ảnh → của bot (tiêu thụ 1 lượt) */
+function consumeBotImageEcho(recipientId: string): boolean {
+  const now = Date.now();
+  const list = (pendingBotImageEchoes.get(recipientId) || []).filter((t) => now - t < BOT_ECHO_TRACK_TTL_MS);
+  if (list.length === 0) return false;
+  list.shift();
+  pendingBotImageEchoes.set(recipientId, list);
+  return true;
+}
+
 function recordGlobalBotOutboundPreSend(messageText: string): void {
   const normText = normalizeEchoText(messageText);
   if (!normText) return;
@@ -142,6 +161,9 @@ export function handleFacebookPageEcho(params: {
 
   // 1. Bỏ qua nếu đây là echo của chính AI Bot vừa gửi
   if (isOwnBotEcho(recipientId, mid, text)) {
+    return false;
+  }
+  if (!text.trim() && hasAttachments && consumeBotImageEcho(recipientId)) {
     return false;
   }
 
@@ -195,6 +217,7 @@ export function clearFacebookBotRuntimeStateForTests(): void {
   recentBotMessageIds.clear();
   recentBotOutboundTexts.clear();
   recentGlobalBotTexts.length = 0;
+  pendingBotImageEchoes.clear();
   processedCommentIds.clear();
 }
 
@@ -396,6 +419,30 @@ export async function sendFacebookReply(recipientId: string, messageText: string
       recipientId,
       error: error.response?.data || error.message,
     });
+    return false;
+  }
+}
+
+/** Gửi 1 ảnh sản phẩm (URL https công khai) qua Messenger */
+export async function sendFacebookImage(recipientId: string, imageUrl: string): Promise<boolean> {
+  const token = getFbPageAccessToken();
+  if (!token) return false;
+  recordBotImagePreSend(recipientId);
+  try {
+    const response = await axios.post(
+      `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`,
+      {
+        recipient: { id: recipientId },
+        message: { attachment: { type: 'image', payload: { url: imageUrl, is_reusable: true } } },
+      },
+      { timeout: 20000 }
+    );
+    recordBotOutboundMessageId(response.data?.message_id);
+    return true;
+  } catch (error: any) {
+    // Không gửi được thì Facebook không echo: bỏ lượt đã đánh dấu để echo ảnh của Sales sau đó không bị nuốt
+    consumeBotImageEcho(recipientId);
+    logger.error('Failed to send Facebook image', { recipientId, imageUrl, error: error.response?.data || error.message });
     return false;
   }
 }
@@ -854,7 +901,11 @@ export async function processFacebookMessageWithAI(
     }
 
     const bubbles = result.replies?.length ? result.replies : [result.reply];
-    await sendFacebookReplies(senderId, bubbles);
+    const textSent = await sendFacebookReplies(senderId, bubbles);
+    for (const url of textSent ? result.imageUrls || [] : []) {
+      if (isPausedForHumanSales(senderId)) break;
+      await sendFacebookImage(senderId, url);
+    }
   } catch (error: any) {
     logger.error('Error processing message with Agent Orchestrator', {
       senderId,
