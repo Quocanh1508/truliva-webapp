@@ -94,6 +94,8 @@ export interface AgentTurnInput {
 export interface AgentTurnOutput {
   reply: string;
   replies: string[];
+  /** Ảnh sản phẩm để kênh chat gửi sau các bong bóng chữ (rỗng nếu không cần) */
+  imageUrls: string[];
   sessionId: string | null;
   retrievedChunks: any[];
   tokens: TokenUsage;
