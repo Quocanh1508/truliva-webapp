@@ -186,6 +186,30 @@ export default function SerialManage() {
   // Zalo OA state
   const [zaloStatus, setZaloStatus] = useState<any>(null);
 
+  // Thêm nhanh 1 serial (Serial + Model) để KTV đóng ca
+  const [createForm, setCreateForm] = useState<{ serialNumber: string; model: string; productLine: string } | null>(null);
+  const [creatingSerial, setCreatingSerial] = useState(false);
+
+  const handleCreateSerial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createForm) return;
+    if (!createForm.serialNumber.trim() || !createForm.model.trim()) {
+      alert('Vui lòng nhập Số Serial và Model (*).');
+      return;
+    }
+    setCreatingSerial(true);
+    try {
+      const data = await fetchApi('/serials', { method: 'POST', body: JSON.stringify(createForm) });
+      alert(`Đã thêm Serial ${data.serial?.serialNumber || ''}!`);
+      setCreateForm(null);
+      loadSerials();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Lỗi khi thêm Serial');
+    } finally {
+      setCreatingSerial(false);
+    }
+  };
+
   const loadBatches = async () => {
     try {
       const data = await fetchApi('/serials/batches');
@@ -493,9 +517,8 @@ export default function SerialManage() {
     
     setSubmittingApprove(true);
     try {
-      const isNew = !selectedSerial.id;
-      await fetchApi(isNew ? '/serials' : `/serials/${selectedSerial.id}`, {
-        method: isNew ? 'POST' : 'PATCH',
+      await fetchApi(`/serials/${selectedSerial.id}`, {
+        method: 'PATCH',
         body: JSON.stringify({
           serialNumber: selectedSerial.serialNumber,
           model: selectedSerial.model,
@@ -514,7 +537,7 @@ export default function SerialManage() {
         })
       });
       
-      alert(isNew ? 'Đã thêm Serial mới!' : 'Cập nhật thông tin Serial thành công!');
+      alert('Cập nhật thông tin Serial thành công!');
       setSelectedSerial(null);
       loadSerials();
     } catch (err: any) {
@@ -720,18 +743,6 @@ export default function SerialManage() {
     }
   };
 
-  // Mở modal Chi tiết với form trống: id rỗng = chế độ thêm serial mới
-  const openCreate = () => {
-    setSelectedSerial({
-      id: '', serialNumber: '', model: '', productLine: null, status: '',
-      activationDate: null, warrantyExpiryDate: null, customerConfirmationDate: null,
-      customerName: null, customerPhone: null, address: null, province: null,
-      importBatchId: 'Nhập tay', createdAt: '', activatedBy: 'ADMIN', promoCode: null
-    });
-    setFocusWarrantyDateOnOpen(false);
-    setHistory([]);
-  };
-
   const formatDate = (d: string | null) => {
     if (!d) return '—';
     return new Date(d).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -935,12 +946,15 @@ export default function SerialManage() {
             </button>
           )}
 
-          {/* Thêm 1 serial nhập tay (ca lẻ) */}
-          {hasPermission('SERIAL_IMPORT_EXCEL') && (
+          {/* Thêm nhanh 1 serial chưa có trong hệ thống */}
+          {hasPermission('SERIAL_VIEW') && (
             <button
-              onClick={openCreate}
+              onClick={() => {
+                setCreateForm({ serialNumber: '', model: '', productLine: '' });
+                if (machineModels.length === 0) loadMachineModels();
+              }}
               className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border-none text-xs sm:text-sm font-semibold cursor-pointer shrink-0 whitespace-nowrap shadow-2xs"
-              title="Nhập tay 1 serial kèm thông tin khách hàng, không cần file Excel"
+              title="Thêm nhanh serial chưa có trong hệ thống để KTV đóng ca, không cần file Excel"
             >
               <Plus size={14} className="shrink-0" /> Thêm Serial
             </button>
@@ -1642,7 +1656,7 @@ export default function SerialManage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: '#1e293b' }}>
-                  {selectedSerial.id ? 'Chi tiết Serial' : 'Thêm Serial mới'}
+                  Chi tiết Serial
                 </h2>
                 <p style={{ margin: '4px 0 0', fontSize: 15, fontFamily: 'monospace', color: '#4472C4', fontWeight: 600 }}>
                   {selectedSerial.serialNumber}
@@ -1905,17 +1919,17 @@ export default function SerialManage() {
               </div>
 
               {/* Creator & Import metadata (Read-only) */}
-              {selectedSerial.id && <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', fontSize: 12, color: '#64748b', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', fontSize: 12, color: '#64748b', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <div>
                   <strong>Người import lô hàng:</strong> {selectedSerial.importedBy?.fullName || 'Hệ thống / Đồng bộ'}
                 </div>
                 <div>
                   <strong>Thời gian tạo bản ghi:</strong> {formatDateTime(selectedSerial.createdAt)}
                 </div>
-              </div>}
+              </div>
 
               {/* Approval Form for pending verification */}
-              {selectedSerial.id && selectedSerial.status === 'Chờ duyệt' && (
+              {selectedSerial.status === 'Chờ duyệt' && (
                 <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', background: '#fffbeb', border: '1px solid #fef3c7', borderRadius: 8, padding: 12, marginBottom: 16 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: '#b45309', marginBottom: 8 }}>Duyệt nhanh yêu cầu bảo hành từ khách hàng</div>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'end' }}>
@@ -1961,7 +1975,7 @@ export default function SerialManage() {
               {/* Form Buttons */}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 20, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
                 <div>
-                  {selectedSerial.id && selectedSerial.status !== 'Chưa kích hoạt' && (
+                  {selectedSerial.status !== 'Chưa kích hoạt' && (
                     <button
                       onClick={() => handleConfirmRestore(selectedSerial)}
                       style={{
@@ -1995,14 +2009,14 @@ export default function SerialManage() {
                       opacity: submittingApprove ? 0.6 : 1
                     }}
                   >
-                    {submittingApprove ? 'Đang lưu...' : selectedSerial.id ? 'Lưu thay đổi' : 'Thêm Serial'}
+                    {submittingApprove ? 'Đang lưu...' : 'Lưu thay đổi'}
                   </button>
                 </div>
               </div>
             </div>
 
             {/* History Timeline */}
-            {selectedSerial.id && <div>
+            <div>
               <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Clock size={18} color="#4472C4" /> Lịch sử hoạt động
               </h3>
@@ -2080,8 +2094,106 @@ export default function SerialManage() {
                   ))}
                 </div>
               )}
-            </div>}
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Thêm Serial modal */}
+      {createForm && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 50,
+          backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex',
+          alignItems: 'center', justifyContent: 'center', padding: 20,
+        }} onMouseDown={e => {
+          // Chỉ đóng khi bấm thẳng vào nền: kéo bôi đen chữ trong ô rồi thả chuột ra ngoài không được đóng form
+          if (e.target === e.currentTarget && !creatingSerial) setCreateForm(null);
+        }}>
+          <form
+            onSubmit={handleCreateSerial}
+            style={{ background: 'white', borderRadius: 16, width: '100%', maxWidth: 440, padding: 24, boxShadow: '0 20px 60px rgba(0,0,0,0.15)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#1e293b' }}>Thêm Serial</h2>
+              <button type="button" onClick={() => !creatingSerial && setCreateForm(null)} aria-label="Đóng"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}>
+                <X size={20} color="#64748b" />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 16px', fontSize: 12, color: '#64748b' }}>
+              Serial được tạo ở trạng thái "Chưa kích hoạt"; thông tin khách hàng và bảo hành sẽ cập nhật khi KTV đóng ca.
+            </p>
+
+            <label htmlFor="new-serial" style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Số Serial (*)</label>
+            <input
+              id="new-serial"
+              type="text"
+              autoFocus
+              required
+              value={createForm.serialNumber}
+              onChange={e => setCreateForm(prev => prev && { ...prev, serialNumber: e.target.value })}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, margin: '4px 0 14px' }}
+            />
+
+            <label htmlFor="new-model" style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Model (*)</label>
+            <div style={{ position: 'relative', margin: '4px 0 14px' }}>
+              <input
+                id="new-model"
+                type="text"
+                list="new-serial-models"
+                required
+                placeholder="Gõ hoặc chọn model, VD: UR61096H"
+                value={createForm.model}
+                onChange={e => {
+                  const model = e.target.value;
+                  const match = machineModels.find(m => m.isActive && m.model === model);
+                  setCreateForm(prev => prev && { ...prev, model, productLine: match ? match.productLine : prev.productLine });
+                }}
+                style={{ width: '100%', padding: '8px 36px 8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+              />
+              {createForm.model && (
+                <button
+                  type="button"
+                  aria-label="Xoá model đã chọn"
+                  title="Xoá để chọn lại model"
+                  onClick={() => {
+                    setCreateForm(prev => prev && { ...prev, model: '', productLine: '' });
+                    document.getElementById('new-model')?.focus();
+                  }}
+                  style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex' }}
+                >
+                  <X size={16} color="#64748b" />
+                </button>
+              )}
+            </div>
+            <datalist id="new-serial-models">
+              {machineModels.filter(m => m.isActive).map(m => <option key={m.id} value={m.model}>{m.productLine}</option>)}
+            </datalist>
+
+            <label htmlFor="new-line" style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Dòng máy</label>
+            <select
+              id="new-line"
+              value={createForm.productLine}
+              onChange={e => setCreateForm(prev => prev && { ...prev, productLine: e.target.value })}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, margin: '4px 0 20px', background: 'white' }}
+            >
+              <option value="">{loadingModels ? 'Đang tải dòng máy...' : '-- Chọn dòng máy --'}</option>
+              {[...new Set(machineModels.filter(m => m.isActive).map(m => m.productLine))].sort().map(line => (
+                <option key={line} value={line}>{line}</option>
+              ))}
+            </select>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button type="button" onClick={() => setCreateForm(null)} disabled={creatingSerial}
+                style={{ padding: '8px 16px', background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                Hủy
+              </button>
+              <button type="submit" disabled={creatingSerial}
+                style={{ padding: '8px 20px', background: '#16a34a', color: 'white', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: creatingSerial ? 0.6 : 1 }}>
+                {creatingSerial ? 'Đang lưu...' : 'Thêm Serial'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
