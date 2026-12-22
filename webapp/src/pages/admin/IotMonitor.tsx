@@ -26,6 +26,7 @@ import {
   Check,
   Phone,
   User,
+  Users,
   MapPin,
 } from 'lucide-react';
 import {
@@ -42,6 +43,7 @@ import {
 } from 'recharts';
 import { fetchApi } from '../../api/client';
 import { usePermission } from '../../context/PermissionContext';
+import RegisterSerialMember from '../ktv/RegisterSerialMember';
 
 interface Telemetry {
   id: string;
@@ -226,6 +228,7 @@ export default function IotMonitor() {
   // Quyền điều khiển (gửi lệnh, đăng ký, tắt chuông, xử lý cảnh báo) — khớp với kiểm tra ở backend
   const { hasPermission } = usePermission();
   const canControl = hasPermission('IOT_DEVICE_CONTROL');
+  const canAddSerialMember = hasPermission('SERIAL_MEMBER_ADD_BY_KTV');
   const [devices, setDevices] = useState<IotDevice[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -235,7 +238,8 @@ export default function IotMonitor() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'online' | 'offline' | 'alerts'>('all');
-  const [activeSubTab, setActiveSubTab] = useState<'devices' | 'alerts'>('devices');
+  const [activeSubTab, setActiveSubTab] = useState<'devices' | 'alerts' | 'members'>('devices');
+  const [memberPrefill, setMemberPrefill] = useState<{ serial: string; ownerPhone: string }>({ serial: '', ownerPhone: '' });
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 36;
   const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
@@ -608,7 +612,7 @@ export default function IotMonitor() {
 
       {/* ── TABS & NAVIGATION ── */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-gray-200 pb-2">
-        <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center">
+        <div className={`grid ${canAddSerialMember ? 'grid-cols-3' : 'grid-cols-2'} gap-2 w-full sm:w-auto sm:flex sm:items-center`}>
           <button
             onClick={() => setActiveSubTab('devices')}
             className={`px-3 py-2 font-bold text-xs sm:text-sm rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -631,6 +635,19 @@ export default function IotMonitor() {
             <AlertTriangle size={15} />
             Cảnh Báo ({alerts.length})
           </button>
+          {canAddSerialMember && (
+            <button
+              onClick={() => setActiveSubTab('members')}
+              className={`px-3 py-2 font-bold text-xs sm:text-sm rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'members'
+                  ? 'bg-[#1B3A6B] text-white shadow-xs'
+                  : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              <Users size={15} />
+              <span>Thêm người thân</span>
+            </button>
+          )}
         </div>
 
         {activeSubTab === 'devices' && (
@@ -687,7 +704,13 @@ export default function IotMonitor() {
       </div>
 
       {/* ── MAIN CONTENT AREA ── */}
-      {loading ? (
+      {activeSubTab === 'members' && canAddSerialMember ? (
+        <RegisterSerialMember
+          embedded
+          prefillSerial={memberPrefill.serial}
+          prefillOwnerPhone={memberPrefill.ownerPhone}
+        />
+      ) : loading ? (
         <div className="flex flex-col items-center justify-center py-16 text-gray-400 gap-3">
           <Loader2 className="animate-spin text-[#1B3A6B]" size={36} />
           <p className="text-sm font-semibold">Đang tải dữ liệu thiết bị IoT...</p>
@@ -1244,7 +1267,26 @@ export default function IotMonitor() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+              <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto flex-wrap">
+                {canAddSerialMember && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedDevice;
+                      setSelectedDevice(null);
+                      setMemberPrefill({
+                        serial: target.serialNumber,
+                        ownerPhone: target.serialInfo?.customerPhone || '',
+                      });
+                      setActiveSubTab('members');
+                    }}
+                    className="px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-bold bg-sky-50 hover:bg-sky-100 text-[#1B3A6B] border border-sky-200 transition-colors flex items-center gap-1.5 cursor-pointer flex-1 sm:flex-initial justify-center"
+                    title="Mở tab Thêm người thân với Serial máy này"
+                  >
+                    <Users size={13} />
+                    <span>Người thân</span>
+                  </button>
+                )}
                 {canControl && (
                   <>
                     <button
