@@ -493,8 +493,9 @@ export default function SerialManage() {
     
     setSubmittingApprove(true);
     try {
-      await fetchApi(`/serials/${selectedSerial.id}`, {
-        method: 'PATCH',
+      const isNew = !selectedSerial.id;
+      await fetchApi(isNew ? '/serials' : `/serials/${selectedSerial.id}`, {
+        method: isNew ? 'POST' : 'PATCH',
         body: JSON.stringify({
           serialNumber: selectedSerial.serialNumber,
           model: selectedSerial.model,
@@ -513,7 +514,7 @@ export default function SerialManage() {
         })
       });
       
-      alert('Cập nhật thông tin Serial thành công!');
+      alert(isNew ? 'Đã thêm Serial mới!' : 'Cập nhật thông tin Serial thành công!');
       setSelectedSerial(null);
       loadSerials();
     } catch (err: any) {
@@ -719,6 +720,18 @@ export default function SerialManage() {
     }
   };
 
+  // Mở modal Chi tiết với form trống: id rỗng = chế độ thêm serial mới
+  const openCreate = () => {
+    setSelectedSerial({
+      id: '', serialNumber: '', model: '', productLine: null, status: '',
+      activationDate: null, warrantyExpiryDate: null, customerConfirmationDate: null,
+      customerName: null, customerPhone: null, address: null, province: null,
+      importBatchId: 'Nhập tay', createdAt: '', activatedBy: 'ADMIN', promoCode: null
+    });
+    setFocusWarrantyDateOnOpen(false);
+    setHistory([]);
+  };
+
   const formatDate = (d: string | null) => {
     if (!d) return '—';
     return new Date(d).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -919,6 +932,17 @@ export default function SerialManage() {
               title="Khai báo và quản lý danh sách Model máy để đồng bộ dropdown Excel"
             >
               <Layers size={14} className="shrink-0" /> <span className="hidden sm:inline">Quản lý </span>Model
+            </button>
+          )}
+
+          {/* Thêm 1 serial nhập tay (ca lẻ) */}
+          {hasPermission('SERIAL_IMPORT_EXCEL') && (
+            <button
+              onClick={openCreate}
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border-none text-xs sm:text-sm font-semibold cursor-pointer shrink-0 whitespace-nowrap shadow-2xs"
+              title="Nhập tay 1 serial kèm thông tin khách hàng, không cần file Excel"
+            >
+              <Plus size={14} className="shrink-0" /> Thêm Serial
             </button>
           )}
 
@@ -1618,7 +1642,7 @@ export default function SerialManage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: '#1e293b' }}>
-                  Chi tiết Serial
+                  {selectedSerial.id ? 'Chi tiết Serial' : 'Thêm Serial mới'}
                 </h2>
                 <p style={{ margin: '4px 0 0', fontSize: 15, fontFamily: 'monospace', color: '#4472C4', fontWeight: 600 }}>
                   {selectedSerial.serialNumber}
@@ -1881,17 +1905,17 @@ export default function SerialManage() {
               </div>
 
               {/* Creator & Import metadata (Read-only) */}
-              <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', fontSize: 12, color: '#64748b', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {selectedSerial.id && <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', fontSize: 12, color: '#64748b', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <div>
                   <strong>Người import lô hàng:</strong> {selectedSerial.importedBy?.fullName || 'Hệ thống / Đồng bộ'}
                 </div>
                 <div>
                   <strong>Thời gian tạo bản ghi:</strong> {formatDateTime(selectedSerial.createdAt)}
                 </div>
-              </div>
+              </div>}
 
               {/* Approval Form for pending verification */}
-              {selectedSerial.status === 'Chờ duyệt' && (
+              {selectedSerial.id && selectedSerial.status === 'Chờ duyệt' && (
                 <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #e2e8f0', background: '#fffbeb', border: '1px solid #fef3c7', borderRadius: 8, padding: 12, marginBottom: 16 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: '#b45309', marginBottom: 8 }}>Duyệt nhanh yêu cầu bảo hành từ khách hàng</div>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'end' }}>
@@ -1937,7 +1961,7 @@ export default function SerialManage() {
               {/* Form Buttons */}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 20, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
                 <div>
-                  {selectedSerial.status !== 'Chưa kích hoạt' && (
+                  {selectedSerial.id && selectedSerial.status !== 'Chưa kích hoạt' && (
                     <button
                       onClick={() => handleConfirmRestore(selectedSerial)}
                       style={{
@@ -1971,14 +1995,14 @@ export default function SerialManage() {
                       opacity: submittingApprove ? 0.6 : 1
                     }}
                   >
-                    {submittingApprove ? 'Đang lưu...' : 'Lưu thay đổi'}
+                    {submittingApprove ? 'Đang lưu...' : selectedSerial.id ? 'Lưu thay đổi' : 'Thêm Serial'}
                   </button>
                 </div>
               </div>
             </div>
 
             {/* History Timeline */}
-            <div>
+            {selectedSerial.id && <div>
               <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Clock size={18} color="#4472C4" /> Lịch sử hoạt động
               </h3>
@@ -2056,7 +2080,7 @@ export default function SerialManage() {
                   ))}
                 </div>
               )}
-            </div>
+            </div>}
           </div>
         </div>
       )}
