@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import logger from '../utils/logger';
 
 // General rate limiter for all API endpoints to protect against data scraping / crawlers
@@ -49,6 +49,46 @@ export const legacyHistoryWriteLimiter = rateLimit({
       url: req.originalUrl
     });
     res.status(429).json({ error: 'Bạn thao tác nhập lịch sử quá nhanh. Vui lòng thử lại sau 15 phút.' });
+  }
+});
+
+// Giới hạn tốc độ đăng ký số người thân xem chip theo user (chống dò Serial/SĐT chủ máy)
+export const serialMemberRegisterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const userId = (req as any).user?.id;
+    return userId ? `serial-member-reg:user:${userId}` : `serial-member-reg:ip:${ipKeyGenerator(req.ip || 'unknown')}`;
+  },
+  handler: (req, res) => {
+    logger.warn('Serial member register rate limit exceeded', {
+      ip: req.ip,
+      userId: (req as any).user?.id,
+      url: req.originalUrl
+    });
+    res.status(429).json({ error: 'Bạn gửi yêu cầu quá nhiều lần. Vui lòng thử lại sau 15 phút.' });
+  }
+});
+
+// Giới hạn tốc độ tra cứu Serial gợi ý chủ máy (chỉ trả tên + SĐT chủ máy, chống quét hàng loạt)
+export const serialMemberLookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const userId = (req as any).user?.id;
+    return userId ? `serial-member-lookup:user:${userId}` : `serial-member-lookup:ip:${ipKeyGenerator(req.ip || 'unknown')}`;
+  },
+  handler: (req, res) => {
+    logger.warn('Serial member lookup rate limit exceeded', {
+      ip: req.ip,
+      userId: (req as any).user?.id,
+      url: req.originalUrl
+    });
+    res.status(429).json({ error: 'Bạn tra cứu Serial quá nhanh. Vui lòng thử lại sau 15 phút.' });
   }
 });
 
