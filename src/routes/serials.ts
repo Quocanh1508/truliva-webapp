@@ -4,6 +4,13 @@ import { v2 as cloudinary } from 'cloudinary';
 import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import logger from '../utils/logger';
 import { requireAuth, requireSerialAccess, requireDev, authorize, requirePermission } from '../middleware/authSession';
+import { serialMemberRegisterLimiter, serialMemberLookupLimiter } from '../middleware/rateLimiter';
+import {
+  registerSerialMemberByStaff,
+  getStaffSerialMemberHistory,
+  lookupSerialOwnerForMember,
+  SerialMemberError
+} from '../services/serialMemberService';
 import {
   uploadInvoiceResponse,
   previewDuration,
@@ -104,7 +111,7 @@ router.get('/zalo/callback', requireAuth, authorize('ADMIN', 'DEV'), zaloCallbac
 router.use(requireAuth);
 
 router.get('/', requireSerialAccess, getSerials);
-router.post('/', requirePermission('SERIAL_IMPORT_EXCEL'), createSerial);
+router.post('/', requireSerialAccess, createSerial);
 router.get('/batches', requireSerialAccess, getBatches);
 router.post('/rollback', requirePermission('SERIAL_IMPORT_EXCEL'), rollbackBatch);
 router.post('/import', requirePermission('SERIAL_IMPORT_EXCEL'), (req, res, next) => {
@@ -127,6 +134,75 @@ router.put('/models/:id', requirePermission('SERIAL_EDIT'), updateMachineModel);
 router.delete('/models/:id', requirePermission('SERIAL_EDIT'), deleteMachineModel);
 router.get('/export', requirePermission('SERIAL_EXPORT_EXCEL'), exportSerials);
 router.get('/policies', requireSerialAccess, getWarrantyPolicies);
+
+// Đăng ký số người thân / giúp việc xem thông tin chip IoT hộ chủ máy (KTV & điều phối)
+router.get('/members/lookup', requirePermission('SERIAL_MEMBER_ADD_BY_KTV'), serialMemberLookupLimiter, async (req, res) => {
+  try {
+    const result = await lookupSerialOwnerForMember(
+      req.query.serialNumber,
+      { id: req.user!.id, role: req.user!.role },
+      req.query.orderId
+    );
+    logger.info('Serial member owner lookup', {
+      by: req.user!.id,
+      role: req.user!.role,
+      exists: result.exists,
+      serialNumber: result.serial?.serialNumber || null,
+      isAssignedToMe: result.serial?.isAssignedToMe ?? null,
+    });
+    res.json({ success: true, ...result });
+  } catch (error: any) {
+    logger.error('Lookup serial owner for member error', { error: error.message });
+    res.status(500).json({ error: 'Không tra cứu được số Serial lúc này' });
+  }
+});
+
+router.get('/members/history', requirePermission('SERIAL_MEMBER_ADD_BY_KTV'), async (req, res) => {
+  try {
+    const records = await getStaffSerialMemberHistory({
+      id: req.user!.id,
+      role: req.user!.role,
+    });
+    res.json({ success: true, records });
+  } catch (error: any) {
+    logger.error('Get staff serial member history error', { error: error.message });
+    res.status(500).json({ error: 'Không tải được lịch sử đăng ký người thân' });
+  }
+});
+
+router.post('/members/register', requirePermission('SERIAL_MEMBER_ADD_BY_KTV'), serialMemberRegisterLimiter, async (req, res) => {
+  try {
+    const result = await registerSerialMemberByStaff({
+      serialNumber: req.body?.serialNumber,
+      ownerPhone: req.body?.ownerPhone,
+      memberPhone: req.body?.memberPhone,
+      orderId: req.body?.orderId,
+      note: req.body?.note,
+      ownerConfirmed: req.body?.ownerConfirmed,
+      actor: {
+        id: req.user!.id,
+        fullName: req.user!.fullName,
+        username: req.user!.username,
+        role: req.user!.role,
+      },
+    });
+    logger.info('Serial member registered by staff', {
+      serialNumber: result.serial.serialNumber,
+      memberId: result.member.id,
+      by: req.user!.id,
+      role: req.user!.role,
+    });
+    res.json(result);
+  } catch (error: any) {
+    if (error instanceof SerialMemberError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    logger.error('Register serial member by staff error', { error: error.message });
+    res.status(500).json({ error: 'Không thể thêm số người thân lúc này, vui lòng thử lại' });
+  }
+});
+
 router.get('/:id', requireSerialAccess, getSerialDetail);
 router.post('/:id/activate', requirePermission('SERIAL_EDIT'), activateSerialDirect);
 router.post('/:id/approve-warranty', requirePermission('SERIAL_EDIT'), approveWarranty);
