@@ -21,6 +21,7 @@ import {
   getSerialDetail,
   activateSerialDirect,
   approveWarranty,
+  createSerial,
   updateSerial,
   restoreSerial,
   getZaloStatus,
@@ -103,6 +104,7 @@ router.get('/zalo/callback', requireAuth, authorize('ADMIN', 'DEV'), zaloCallbac
 router.use(requireAuth);
 
 router.get('/', requireSerialAccess, getSerials);
+router.post('/', requirePermission('SERIAL_IMPORT_EXCEL'), createSerial);
 router.get('/batches', requireSerialAccess, getBatches);
 router.post('/rollback', requirePermission('SERIAL_IMPORT_EXCEL'), rollbackBatch);
 router.post('/import', requirePermission('SERIAL_IMPORT_EXCEL'), (req, res, next) => {
