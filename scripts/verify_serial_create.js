@@ -37,34 +37,31 @@ async function main() {
   check(r.status === 400, `Thiếu serial → 400 (${r.status} ${r.json?.error})`);
   r = await post(adminTok, { serialNumber: 'ZZVERIFYNOMODEL' });
   check(r.status === 400, `Thiếu model → 400 (${r.status} ${r.json?.error})`);
-  r = await post(adminTok, { serialNumber: 'ZZVERIFYPHONE', model: 'X', customerPhone: '123' });
-  check(r.status === 400, `SĐT sai → 400 (${r.status} ${r.json?.error})`);
-  r = await post(adminTok, { serialNumber: 'ZZVERIFYSTATUS', model: 'X', status: 'Bậy' });
-  check(r.status === 400, `Trạng thái lạ → 400 (${r.status} ${r.json?.error})`);
   const existing = await prisma.serial.findFirst({ select: { serialNumber: true } });
   r = await post(adminTok, { serialNumber: existing.serialNumber, model: 'X' });
   check(r.status === 409, `Serial đã có (${existing.serialNumber}) → 409 (${r.status} ${r.json?.error})`);
 
-  const ktv = await prisma.user.findFirst({ where: { role: 'KTV', isActive: true }, select: sel });
+  const ktv = await prisma.user.findFirst({ where: { role: 'KTV', isActive: true }, select: sel }); // quyền theo ma trận SERIAL_VIEW
   if (ktv) {
     r = await post(signFor(ktv), {}); // body rỗng: kể cả có quyền cũng chỉ ra 400, không ghi
-    check(r.status === 403, `KTV không có quyền SERIAL_IMPORT_EXCEL → 403 (${r.status})`);
+    check(r.status === 403 || r.status === 400, `KTV: ${r.status === 403 ? 'không có SERIAL_VIEW → 403' : 'có SERIAL_VIEW → qua quyền, 400 do body rỗng'}`);
   }
 
   if (WRITE) {
     if (!isSandboxEnvironment()) throw new Error('--write chỉ chạy trên sandbox');
     const sn = `ZZTEST${Date.now()}`;
     try {
+      // Gửi kèm trạng thái / SĐT: API phải bỏ qua (người chỉ có SERIAL_VIEW không được tự kích hoạt)
       r = await post(adminTok, {
-        serialNumber: ` ${sn.toLowerCase()} `, model: 'Máy lọc nước Truliva UR5840', status: 'Đã kích hoạt',
-        customerName: 'Khách Test', customerPhone: '0912345678', address: '1 Test', province: 'Hà Nội',
-        activationDate: '2026-12-01T00:00:00.000Z', activatedBy: 'ADMIN'
+        serialNumber: ` ${(sn.slice(0, 6) + "-" + sn.slice(6)).toLowerCase()} `, model: 'UR61096H', productLine: 'Máy lọc nước Truliva UR61096H',
+        status: 'Đã kích hoạt', customerPhone: '0912345678', activationDate: '2026-12-01T00:00:00.000Z'
       });
       const s = r.json?.serial;
       check(r.status === 200 && r.json?.success === true, `Tạo serial → 200 success (${r.status} ${r.json?.error || ''})`);
-      check(s?.serialNumber === sn, `Serial được làm sạch: ${s?.serialNumber}`);
+      check(s?.serialNumber === sn, `Serial được làm sạch, bỏ "-" để khớp lúc đóng ca: ${s?.serialNumber}`);
+      check(s?.model === 'UR61096H' && s?.productLine === 'Máy lọc nước Truliva UR61096H', 'Lưu đúng Model + Dòng máy');
+      check(s?.status === 'Chưa kích hoạt' && !s?.activationDate && !s?.customerPhone, `Bỏ qua status/SĐT/ngày: ${s?.status}`);
       check(s?.importBatchId === 'Nhập tay', `Lô nhập = "Nhập tay" (${s?.importBatchId})`);
-      check(!!s?.warrantyExpiryDate && new Date(s.warrantyExpiryDate) > new Date(s.activationDate), `Tự tính hạn BH: ${s?.warrantyExpiryDate}`);
       check(s?.importedById === admin.id, 'importedById = người tạo');
       const audit = await prisma.auditLog.count({ where: { entityType: 'Serial', entityId: s?.id, action: 'created_manual' } });
       check(audit === 1, 'Có audit log created_manual');
