@@ -25,6 +25,7 @@ import MyReports from './pages/ktv/MyReports';
 import MyOrders from './pages/ktv/MyOrders';
 import Notifications from './pages/ktv/Notifications';
 import KtvInventory from './pages/ktv/KtvInventory';
+import RegisterSerialMember from './pages/ktv/RegisterSerialMember';
 
 // Admin Pages
 import Dashboard from './pages/admin/Dashboard';
@@ -334,6 +335,9 @@ export default function App() {
                 {/* KTV Routes */}
                 <Route element={<ProtectedRoute allowedRoles={['KTV', 'ADMIN', 'COORDINATOR', 'SALE_SUPERVISOR', 'SALER', 'HOTLINE', 'STAFF']} />}>
                   <Route path="/ktv/report" element={<ReportForm />} />
+                </Route>
+                <Route element={<ProtectedRoute featureKey="SERIAL_MEMBER_ADD_BY_KTV" allowedRoles={['KTV', 'ADMIN', 'DEV', 'COORDINATOR']} />}>
+                  <Route path="/ktv/register-member" element={<RegisterSerialMember />} />
                 </Route>
 
                 <Route element={<ProtectedRoute allowedRoles={['KTV']} />}>
