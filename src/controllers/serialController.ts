@@ -1681,6 +1681,144 @@ export async function approveWarranty(req: Request, res: Response): Promise<void
   }
 }
 
+/** Hạn BH = ngày kích hoạt + tháng theo chính sách model (mặc định 12) + tháng của mã khuyến mãi. */
+async function computeWarrantyExpiry(model: string, promoCode: string | null | undefined, activationDate: Date): Promise<Date> {
+  let standardMonths = 12;
+  const policies = await prisma.warrantyPolicy.findMany();
+  const matchedPolicy = policies.find((p: any) =>
+    model.toLowerCase().includes(p.modelKeyword.toLowerCase())
+  );
+  if (matchedPolicy) {
+    standardMonths = matchedPolicy.warrantyMonths;
+  }
+
+  let promoMonths = 0;
+  if (promoCode) {
+    const promo = await prisma.warrantyPromo.findUnique({
+      where: { code: promoCode.trim().toUpperCase() }
+    });
+    if (promo) {
+      promoMonths = promo.promoMonths;
+    }
+  }
+
+  const expiry = new Date(activationDate.getTime());
+  expiry.setMonth(expiry.getMonth() + standardMonths + promoMonths);
+  return expiry;
+}
+
+const SERIAL_STATUSES = ['Chưa kích hoạt', 'Chờ duyệt', 'Đã kích hoạt', 'KH xác nhận'];
+const MANUAL_BATCH_ID = 'Nhập tay';
+
+/**
+ * POST /api/serials
+ * Thêm 1 serial nhập tay (ca lẻ, không cần import Excel). Không gửi ZNS, giống import.
+ */
+export async function createSerial(req: Request, res: Response): Promise<void> {
+  try {
+    const {
+      serialNumber,
+      model,
+      productLine,
+      status,
+      customerName,
+      customerPhone,
+      address,
+      province,
+      activationDate,
+      warrantyExpiryDate,
+      customerConfirmationDate,
+      activatedBy,
+      promoCode
+    } = req.body;
+
+    const cleanSerial = cleanSerialNumber(String(serialNumber || ''));
+    if (!cleanSerial) {
+      res.status(400).json({ error: 'Vui lòng nhập Số Serial hợp lệ' });
+      return;
+    }
+    const modelName = String(model || '').trim();
+    if (!modelName) {
+      res.status(400).json({ error: 'Vui lòng nhập Model' });
+      return;
+    }
+    const finalStatus = status || 'Chưa kích hoạt';
+    if (!SERIAL_STATUSES.includes(finalStatus)) {
+      res.status(400).json({ error: 'Trạng thái không hợp lệ' });
+      return;
+    }
+    const phone = String(customerPhone || '').trim();
+    if (phone && !/^\d{10}$/.test(phone)) {
+      res.status(400).json({ error: 'Số điện thoại phải chứa đúng 10 ký tự số tự nhiên (ví dụ: 0912345678).' });
+      return;
+    }
+
+    const toDate = (v: any): Date | null | 'invalid' => {
+      if (!v) return null;
+      const d = new Date(v);
+      return isNaN(d.getTime()) ? 'invalid' : d;
+    };
+    const actDateIn = toDate(activationDate);
+    const expDateIn = toDate(warrantyExpiryDate);
+    const confirmDate = toDate(customerConfirmationDate);
+    if (actDateIn === 'invalid' || expDateIn === 'invalid' || confirmDate === 'invalid') {
+      res.status(400).json({ error: 'Ngày không hợp lệ' });
+      return;
+    }
+
+    const existing = await prisma.serial.findUnique({ where: { serialNumber: cleanSerial } });
+    if (existing) {
+      res.status(409).json({ error: `Serial ${cleanSerial} đã có trong hệ thống. Hãy tìm serial đó và sửa trực tiếp.` });
+      return;
+    }
+
+    const isActive = finalStatus === 'Đã kích hoạt' || finalStatus === 'KH xác nhận';
+    const actDate = actDateIn || (isActive ? new Date() : null);
+    const expDate = expDateIn || (isActive && actDate ? await computeWarrantyExpiry(modelName, promoCode, actDate) : null);
+    const trimOrNull = (v: any) => (v && String(v).trim()) || null;
+
+    const created = await prisma.serial.create({
+      data: {
+        serialNumber: cleanSerial,
+        model: modelName,
+        productLine: trimOrNull(productLine),
+        status: finalStatus,
+        activationDate: actDate,
+        warrantyExpiryDate: expDate,
+        customerConfirmationDate: confirmDate,
+        customerName: trimOrNull(customerName),
+        customerPhone: phone || null,
+        address: trimOrNull(address),
+        province: trimOrNull(province),
+        activatedBy: trimOrNull(activatedBy) || (isActive ? 'ADMIN' : null),
+        promoCode: trimOrNull(promoCode),
+        importBatchId: MANUAL_BATCH_ID,
+        importedById: req.user!.id
+      }
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        entityType: 'Serial',
+        entityId: created.id,
+        action: 'created_manual',
+        changes: { to: created },
+        userId: req.user!.id,
+        userName: req.user!.fullName
+      }
+    });
+
+    res.json({ success: true, serial: created });
+  } catch (error: any) {
+    if (error.code === 'P2002') {
+      res.status(409).json({ error: 'Số Serial này đã tồn tại trong hệ thống' });
+      return;
+    }
+    logger.error('Lỗi thêm serial nhập tay', { error: error.message });
+    res.status(500).json({ error: 'Lỗi hệ thống khi thêm Serial' });
+  }
+}
+
 export async function updateSerial(req: Request, res: Response): Promise<void> {
   try {
     const id = String(req.params.id || '');
@@ -1759,31 +1897,11 @@ export async function updateSerial(req: Request, res: Response): Promise<void> {
       updateData.activationDate = finalActivationDate;
 
       if (updateData.warrantyExpiryDate === undefined || !updateData.warrantyExpiryDate) {
-        let standardMonths = 12;
-        const currentModel = model !== undefined ? model : serial.model;
-        const policies = await prisma.warrantyPolicy.findMany();
-        const matchedPolicy = policies.find((p: any) => 
-          currentModel.toLowerCase().includes(p.modelKeyword.toLowerCase())
+        updateData.warrantyExpiryDate = await computeWarrantyExpiry(
+          model !== undefined ? model : serial.model,
+          promoCode !== undefined ? promoCode : serial.promoCode,
+          finalActivationDate
         );
-        if (matchedPolicy) {
-          standardMonths = matchedPolicy.warrantyMonths;
-        }
-
-        let promoMonths = 0;
-        const currentPromo = promoCode !== undefined ? promoCode : serial.promoCode;
-        if (currentPromo) {
-          const promo = await prisma.warrantyPromo.findUnique({
-            where: { code: currentPromo.trim().toUpperCase() }
-          });
-          if (promo) {
-            promoMonths = promo.promoMonths;
-          }
-        }
-
-        const totalMonths = standardMonths + promoMonths;
-        const expiry = new Date(finalActivationDate.getTime());
-        expiry.setMonth(expiry.getMonth() + totalMonths);
-        updateData.warrantyExpiryDate = expiry;
       }
 
       if (updateData.activatedBy === undefined && !serial.activatedBy) {
