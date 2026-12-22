@@ -1,17 +1,20 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getOrders, getOrderDetails, callCustomer, rescheduleOrder } from '../../api/client';
-import { Search, ChevronLeft, ChevronRight, Phone, Calendar, FileText, User, MapPin, Clock, MessageSquare, CreditCard, X, Package, ZoomIn, CheckCircle2 } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Phone, Calendar, FileText, User, Users, MapPin, Clock, MessageSquare, CreditCard, X, Package, ZoomIn, CheckCircle2 } from 'lucide-react';
 import PullToRefresh from '../../components/PullToRefresh';
 import { formatOrderId } from '../../utils/text';
 import { fetchCurrentWeather, type WeatherInfo } from '../../utils/weather';
 import { useAuth } from '../../context/AuthContext';
+import { usePermission } from '../../context/PermissionContext';
 import { normalizeProvince } from '../../utils/provinces';
 
 export default function MyOrders() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
+  const { hasPermission } = usePermission();
+  const canAddSerialMember = hasPermission('SERIAL_MEMBER_ADD_BY_KTV');
   const [orders, setOrders] = useState<any[]>([]);
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1020,6 +1023,40 @@ export default function MyOrders() {
                   {selectedOrderDetail.note || 'Không có ghi chú dặn dò'}
                 </p>
               </div>
+
+              {/* Card Đăng ký nhanh người thân xem chip IoT */}
+              {canAddSerialMember && (
+                <div className="bg-sky-50/70 rounded-2xl p-3.5 border border-sky-200 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="p-2 rounded-xl bg-white text-[#1B3A6B] border border-sky-100 shrink-0">
+                      <Users size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#1B3A6B]">Chủ nhà vắng mặt?</p>
+                      <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                        Thêm SĐT người thân / giúp việc để xem ngay thông tin chip trên Zalo Mini App.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const params = new URLSearchParams();
+                      if (selectedOrderDetail.id) params.set('orderId', selectedOrderDetail.id);
+                      if (detailPhone) params.set('ownerPhone', detailPhone);
+                      const firstSerial =
+                        selectedOrderDetail.serials?.[0]?.serialNumber ||
+                        selectedOrderDetail.serviceReports?.find((r: any) => r.serialNumber)?.serialNumber;
+                      if (firstSerial) params.set('serial', firstSerial);
+                      setSelectedOrderDetail(null);
+                      navigate(`/ktv/register-member?${params.toString()}`);
+                    }}
+                    className="shrink-0 min-h-10 px-3 rounded-xl bg-[#1B3A6B] hover:bg-[#2A518E] text-white text-xs font-bold active:scale-[0.98] transition cursor-pointer"
+                  >
+                    Thêm SĐT
+                  </button>
+                </div>
+              )}
             </div>
             )}
 
