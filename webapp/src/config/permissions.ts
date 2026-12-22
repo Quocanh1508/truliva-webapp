@@ -272,6 +272,14 @@ export const SYSTEM_FEATURES: SystemFeature[] = [
     defaultRoles: ['ADMIN', 'DEV'],
     addedAt: 'v1.0'
   },
+  {
+    key: 'SERIAL_MEMBER_ADD_BY_KTV',
+    module: 'serials',
+    name: 'Đăng ký người dùng chung máy hộ khách (KTV)',
+    description: 'Cho phép KTV và nhân sự thêm số điện thoại người thân/giúp việc vào máy của khách để xem thông tin chip IoT ngay trên Zalo Mini App (yêu cầu khớp Serial + SĐT người mua, giới hạn ca được giao với KTV và ghi AuditLog)',
+    defaultRoles: ['ADMIN', 'DEV', 'COORDINATOR', 'KTV'],
+    addedAt: '2026-12-19'
+  },
 
   // 3. Quản lý Báo cáo Kỹ thuật
   {
