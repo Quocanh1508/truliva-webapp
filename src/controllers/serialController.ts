@@ -1707,91 +1707,40 @@ async function computeWarrantyExpiry(model: string, promoCode: string | null | u
   return expiry;
 }
 
-const SERIAL_STATUSES = ['Chưa kích hoạt', 'Chờ duyệt', 'Đã kích hoạt', 'KH xác nhận'];
 const MANUAL_BATCH_ID = 'Nhập tay';
 
 /**
  * POST /api/serials
- * Thêm 1 serial nhập tay (ca lẻ, không cần import Excel). Không gửi ZNS, giống import.
+ * Thêm nhanh 1 serial chưa có trong hệ thống (để KTV đóng ca được), không cần import Excel.
+ * Ai xem được Quản lý Serial (SERIAL_VIEW) đều dùng được, nên chỉ nhận Serial + Model + Dòng máy và luôn để
+ * "Chưa kích hoạt": thông tin khách / ngày kích hoạt điền khi đóng ca hoặc qua quyền SERIAL_EDIT.
  */
 export async function createSerial(req: Request, res: Response): Promise<void> {
   try {
-    const {
-      serialNumber,
-      model,
-      productLine,
-      status,
-      customerName,
-      customerPhone,
-      address,
-      province,
-      activationDate,
-      warrantyExpiryDate,
-      customerConfirmationDate,
-      activatedBy,
-      promoCode
-    } = req.body;
-
-    const cleanSerial = cleanSerialNumber(String(serialNumber || ''));
+    // Bỏ cả "-": activateSerialWarranty (lúc KTV đóng ca) tra serial đã bỏ "-", giữ lại thì đóng ca vẫn báo không tồn tại
+    const cleanSerial = cleanSerialNumber(String(req.body.serialNumber || '')).replace(/-/g, '');
     if (!cleanSerial) {
       res.status(400).json({ error: 'Vui lòng nhập Số Serial hợp lệ' });
       return;
     }
-    const modelName = String(model || '').trim();
+    const modelName = String(req.body.model || '').trim();
     if (!modelName) {
       res.status(400).json({ error: 'Vui lòng nhập Model' });
-      return;
-    }
-    const finalStatus = status || 'Chưa kích hoạt';
-    if (!SERIAL_STATUSES.includes(finalStatus)) {
-      res.status(400).json({ error: 'Trạng thái không hợp lệ' });
-      return;
-    }
-    const phone = String(customerPhone || '').trim();
-    if (phone && !/^\d{10}$/.test(phone)) {
-      res.status(400).json({ error: 'Số điện thoại phải chứa đúng 10 ký tự số tự nhiên (ví dụ: 0912345678).' });
-      return;
-    }
-
-    const toDate = (v: any): Date | null | 'invalid' => {
-      if (!v) return null;
-      const d = new Date(v);
-      return isNaN(d.getTime()) ? 'invalid' : d;
-    };
-    const actDateIn = toDate(activationDate);
-    const expDateIn = toDate(warrantyExpiryDate);
-    const confirmDate = toDate(customerConfirmationDate);
-    if (actDateIn === 'invalid' || expDateIn === 'invalid' || confirmDate === 'invalid') {
-      res.status(400).json({ error: 'Ngày không hợp lệ' });
       return;
     }
 
     const existing = await prisma.serial.findUnique({ where: { serialNumber: cleanSerial } });
     if (existing) {
-      res.status(409).json({ error: `Serial ${cleanSerial} đã có trong hệ thống. Hãy tìm serial đó và sửa trực tiếp.` });
+      res.status(409).json({ error: `Serial ${cleanSerial} đã có trong hệ thống.` });
       return;
     }
-
-    const isActive = finalStatus === 'Đã kích hoạt' || finalStatus === 'KH xác nhận';
-    const actDate = actDateIn || (isActive ? new Date() : null);
-    const expDate = expDateIn || (isActive && actDate ? await computeWarrantyExpiry(modelName, promoCode, actDate) : null);
-    const trimOrNull = (v: any) => (v && String(v).trim()) || null;
 
     const created = await prisma.serial.create({
       data: {
         serialNumber: cleanSerial,
         model: modelName,
-        productLine: trimOrNull(productLine),
-        status: finalStatus,
-        activationDate: actDate,
-        warrantyExpiryDate: expDate,
-        customerConfirmationDate: confirmDate,
-        customerName: trimOrNull(customerName),
-        customerPhone: phone || null,
-        address: trimOrNull(address),
-        province: trimOrNull(province),
-        activatedBy: trimOrNull(activatedBy) || (isActive ? 'ADMIN' : null),
-        promoCode: trimOrNull(promoCode),
+        productLine: String(req.body.productLine || '').trim() || null,
+        status: 'Chưa kích hoạt',
         importBatchId: MANUAL_BATCH_ID,
         importedById: req.user!.id
       }
