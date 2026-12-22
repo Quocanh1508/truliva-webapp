@@ -93,6 +93,9 @@ export default function Layout() {
         { name: 'Tạo báo cáo', path: '/ktv/report', icon: <FileText size={20} /> },
         { name: 'Báo cáo của tôi', path: '/ktv/my-reports', icon: <List size={20} /> }
       );
+      if (hasPermission('SERIAL_MEMBER_ADD_BY_KTV')) {
+        items.push({ name: 'Thêm người thân', path: '/ktv/register-member', icon: <Users size={20} /> });
+      }
     }
 
     // 1. Dashboard: kiểm tra quyền DASHBOARD_VIEW
