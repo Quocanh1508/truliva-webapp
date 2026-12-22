@@ -2122,6 +2122,11 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
     }
 
     const hasAssignPermission = await userHasPermission(req.user, 'ORDER_ASSIGN_KTV');
+    const canReopenCompleted =
+      oldOrder.adminStatus === 'hoàn thành' &&
+      adminStatus === 'chờ xử lý' &&
+      isExplicitUnassign === true &&
+      (await userHasPermission(req.user, 'ORDER_REOPEN'));
 
     // ── KTV Assignment Protection Guard ──
     let effectiveAssignedKtvId = assignedKtvId;
@@ -2145,7 +2150,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
       }
     }
 
-    if (oldOrder.adminStatus === 'hoàn thành') {
+    if (oldOrder.adminStatus === 'hoàn thành' && !canReopenCompleted) {
       // Bảo tồn KTV thi công cũ của đơn đã hoàn thành, tránh làm lệch Báo cáo KTV (ServiceReport)
       if (effectiveAssignedKtvId !== undefined && effectiveAssignedKtvId !== oldOrder.assignedKtvId) {
         logger.warn('Blocked attempt to change assignedKtvId on a completed order', {
@@ -2159,7 +2164,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
 
     if (oldOrder.assignedKtvId) {
       // Đơn hàng ĐÃ CÓ KTV:
-      if (!hasAssignPermission) {
+      if (!hasAssignPermission && !canReopenCompleted) {
         // User không có quyền ĐPV/Admin (ví dụ Sale, Hotline, Staff):
         // Tuyệt đối không cho phép gỡ hoặc đổi KTV, Trạm, Kho đã phân bổ
         effectiveAssignedKtvId = oldOrder.assignedKtvId;
@@ -2292,7 +2297,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
     // Auto update adminStatus if KTV is assigned and status is currently 'chờ xử lý'
     const finalKtv = effectiveAssignedKtvId !== undefined ? (effectiveAssignedKtvId || null) : oldOrder.assignedKtvId;
     let targetAdminStatus = effectiveAdminStatus;
-    if (oldOrder.adminStatus === 'hoàn thành') {
+    if (oldOrder.adminStatus === 'hoàn thành' && !canReopenCompleted) {
       // Đơn đã hoàn thành: Giữ nguyên 'hoàn thành', không tự động hạ về 'đang thực hiện' hay 'chờ xử lý'
       if (!effectiveAdminStatus || effectiveAdminStatus === 'đang thực hiện' || effectiveAdminStatus === 'chờ xử lý') {
         targetAdminStatus = 'hoàn thành';
@@ -2569,7 +2574,7 @@ export async function updateOrder(req: Request, res: Response): Promise<void> {
       let action = 'updated';
       if (adminStatus === 'hủy đơn') action = 'cancelled';
       if (assignedKtvId && !oldOrder.assignedKtvId) action = 'assigned';
-      if (oldOrder.adminStatus === 'hủy đơn' && adminStatus && adminStatus !== 'hủy đơn') action = 'restored';
+      if ((oldOrder.adminStatus === 'hủy đơn' || oldOrder.adminStatus === 'hoàn thành') && adminStatus && adminStatus !== oldOrder.adminStatus && adminStatus !== 'hủy đơn') action = 'restored';
 
       await prisma.auditLog.create({
         data: {
