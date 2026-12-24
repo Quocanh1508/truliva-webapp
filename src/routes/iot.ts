@@ -3,6 +3,7 @@ import prisma from '../config/database';
 import { requireAuth, requirePermission } from '../middleware/authSession';
 import { publishCommand, SUPPORTED_COMMANDS, DeviceCommand } from '../services/mqttService';
 import { resolveIotModel } from '../config/waterPurifiers';
+import { listSerialMembers } from '../services/serialMemberService';
 import logger from '../utils/logger';
 import { execFile } from 'child_process';
 
@@ -316,6 +317,7 @@ router.get('/devices/:serialNumber', requireAuth, requirePermission('IOT_MONITOR
     const serialInfo = await prisma.serial.findUnique({
       where: { serialNumber },
       select: {
+        id: true,
         serialNumber: true,
         model: true,
         productLine: true,
@@ -327,6 +329,8 @@ router.get('/devices/:serialNumber', requireAuth, requirePermission('IOT_MONITOR
         activationDate: true,
       }
     });
+    // Người thân được thêm vào máy (cùng danh sách khách thấy trên Mini App)
+    const members = serialInfo ? await listSerialMembers([serialInfo.id]) : [];
 
     const { latestPayload, latestPayloadAt, ...deviceFields } = device;
     const liveData = (typeof latestPayload === 'object' && latestPayload !== null) ? (latestPayload as any) : null;
@@ -347,6 +351,7 @@ router.get('/devices/:serialNumber', requireAuth, requirePermission('IOT_MONITOR
         serialInfo,
         modelConfig: resolveIotModel(serialInfo, device.serialNumber, liveData ?? recentTelemetry[0]?.rawPayload),
       },
+      members,
       recentTelemetry: formattedRecent
     });
   } catch (error: any) {
