@@ -52,6 +52,21 @@ export async function isSerialOwner(serialId: string, phoneVariants: string[]): 
   return n > 0;
 }
 
+/** Danh sách người dùng chung của các máy, kèm tên (nếu SĐT đó đã có tài khoản). */
+export async function listSerialMembers(serialIds: string[]) {
+  const members = serialIds.length
+    ? await prisma.serialMember.findMany({ where: { serialId: { in: serialIds } }, orderBy: { createdAt: 'asc' } })
+    : [];
+  const memberUsers = members.length
+    ? await prisma.user.findMany({
+        where: { phoneNumber: { in: members.flatMap(m => phoneVariantsOf(m.phone)) } },
+        select: { phoneNumber: true, fullName: true },
+      })
+    : [];
+  const nameByPhone = new Map(memberUsers.map(u => [normalizePhone(u.phoneNumber || ''), u.fullName]));
+  return members.map(m => ({ id: m.id, serialId: m.serialId, phone: m.phone, name: nameByPhone.get(m.phone) || null, createdAt: m.createdAt }));
+}
+
 /**
  * Bổ sung cho danh sách máy của /my-serials (sửa tại chỗ):
  * - máy mình sở hữu (có bản ghi serial thật): canShare + danh sách người dùng chung
@@ -62,23 +77,14 @@ export async function attachSerialSharing(allSerials: any[], phoneVariants: stri
   const ownedIds = new Set<string>();
   for (const id of realIds) if (await isSerialOwner(id, phoneVariants)) ownedIds.add(id);
 
-  const members = ownedIds.size
-    ? await prisma.serialMember.findMany({ where: { serialId: { in: [...ownedIds] } }, orderBy: { createdAt: 'asc' } })
-    : [];
-  const memberUsers = members.length
-    ? await prisma.user.findMany({
-        where: { phoneNumber: { in: members.flatMap(m => phoneVariantsOf(m.phone)) } },
-        select: { phoneNumber: true, fullName: true },
-      })
-    : [];
-  const nameByPhone = new Map(memberUsers.map(u => [normalizePhone(u.phoneNumber || ''), u.fullName]));
+  const members = await listSerialMembers([...ownedIds]);
 
   for (const s of allSerials) {
     if (!ownedIds.has(s.id)) continue;
     s.canShare = true;
     s.members = members
       .filter(m => m.serialId === s.id)
-      .map(m => ({ id: m.id, phone: m.phone, name: nameByPhone.get(m.phone) || null, createdAt: m.createdAt }));
+      .map(({ serialId: _serialId, ...m }) => m);
   }
 
   const have = new Set(allSerials.map(s => s.serialNumber));
