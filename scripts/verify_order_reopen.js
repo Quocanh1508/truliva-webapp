@@ -3,8 +3,8 @@
  * Tuân thủ Rule 7 (Zero Hard-Delete): KHÔNG sử dụng delete/deleteMany/DELETE SQL.
  *
  * Chạy trên VPS trong thư mục dự án:
- *   node scripts/verify_order_reopen.js          # Chỉ đọc + test RBAC (an toàn cả Prod)
- *   node scripts/verify_order_reopen.js --write  # CHỈ SANDBOX: test trọn luồng reopen → cancel
+ *   node scripts/verify_order_reopen.js          # Chỉ đọc: 401 + 404, không đụng đơn thật (an toàn cả Prod)
+ *   node scripts/verify_order_reopen.js --write  # CHỈ SANDBOX: test quyền + trọn luồng reopen → cancel trên đơn ZZ tự tạo
  */
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
@@ -43,27 +43,13 @@ function tokenFor(user) {
   console.log('DB:', DB, '| PORT:', PORT);
   expect('PATCH /orders/fake không token → 401', (await call('/orders/fake-id', null, { method: 'PATCH', body: '{}' })).s, 401);
 
-  const adminUser = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true, NOT: { group: 'CUSTOMER' } } });
-  const ktvUser = await prisma.user.findFirst({ where: { role: 'KTV', isActive: true, NOT: { group: 'CUSTOMER' } } });
-  const salerUser = await prisma.user.findFirst({ where: { role: 'SALER', isActive: true, NOT: { group: 'CUSTOMER' } } });
+  // group null phải liệt kê riêng: SQL coi NOT (NULL = 'CUSTOMER') là không khớp
+  const activeStaff = (role) =>
+    prisma.user.findFirst({ where: { role, isActive: true, OR: [{ group: null }, { NOT: { group: 'CUSTOMER' } }] } });
+  const adminUser = await activeStaff('ADMIN');
+  expect('có user ADMIN active để test', Boolean(adminUser), true);
 
-  if (salerUser) {
-    const sampleCompleted = await prisma.order.findFirst({ where: { adminStatus: 'hoàn thành', pancakeOrderId: { lt: 0 } }, select: { id: true } });
-    if (sampleCompleted) {
-      const hasReopen = await prisma.userPermission.findUnique({
-        where: { userId_featureKey: { userId: salerUser.id, featureKey: 'ORDER_REOPEN' } },
-      });
-      if (!hasReopen) {
-        const res = await call(`/orders/${sampleCompleted.id}`, tokenFor(salerUser), {
-          method: 'PATCH',
-          body: JSON.stringify({ adminStatus: 'chờ xử lý', assignedKtvId: null, isExplicitUnassign: true }),
-        });
-        expect('SALER không có quyền ORDER_REOPEN bị chặn → 403', res.s, 403);
-      }
-    }
-  }
-
-  if (adminUser && !process.argv.includes('--write')) {
+  if (adminUser) {
     const res = await call('/orders/non-existent-id-check', tokenFor(adminUser), {
       method: 'PATCH',
       body: JSON.stringify({ adminStatus: 'chờ xử lý', isExplicitUnassign: true }),
@@ -76,6 +62,7 @@ function tokenFor(user) {
       console.error('Từ chối --write: DB không phải sandbox!');
       process.exit(2);
     }
+    const ktvUser = await activeStaff('KTV');
     if (!adminUser || !ktvUser) {
       console.error('Thiếu user ADMIN hoặc KTV active trên Sandbox!');
       process.exit(2);
@@ -83,33 +70,25 @@ function tokenFor(user) {
     const tAdmin = tokenFor(adminUser);
     const station = await prisma.techStation.findFirst({ select: { id: true, mainStationId: true } });
     const fakeId = -Number(`98${String(Date.now()).slice(-5)}`);
+    const completedState = {
+      adminStatus: 'hoàn thành',
+      assignedKtvId: ktvUser.id,
+      mainStationId: station?.mainStationId || null,
+      techStationId: station?.id || null,
+      appointmentTime: new Date(),
+    };
     const order = await prisma.order.create({
       data: {
+        ...completedState,
         pancakeOrderId: fakeId,
         billFullName: 'ZZ TEST REOPEN',
         billPhoneNumber: '0399888777',
-        adminStatus: 'hoàn thành',
         workType: 'Bảo hành',
-        assignedKtvId: ktvUser.id,
-        mainStationId: station?.mainStationId || null,
-        techStationId: station?.id || null,
-        appointmentTime: new Date(),
       },
     });
 
-    try {
-      // 1. Update thường (KHÔNG có isExplicitUnassign) phải BẢO TỒN trạng thái hoàn thành + KTV cũ
-      const guardRes = await call(`/orders/${order.id}`, tAdmin, {
-        method: 'PATCH',
-        body: JSON.stringify({ adminStatus: 'chờ xử lý', assignedKtvId: null }),
-      });
-      expect('PATCH thiếu isExplicitUnassign → 200', guardRes.s, 200);
-      const afterGuard = await prisma.order.findUnique({ where: { id: order.id } });
-      expect('không có isExplicitUnassign: giữ nguyên hoàn thành', afterGuard?.adminStatus, 'hoàn thành');
-      expect('không có isExplicitUnassign: giữ nguyên assignedKtvId', afterGuard?.assignedKtvId, ktvUser.id);
-
-      // 2. Mở lại đơn chủ động (isExplicitUnassign: true + adminStatus: 'chờ xử lý')
-      const reopenRes = await call(`/orders/${order.id}`, tAdmin, {
+    const reopen = (token) =>
+      call(`/orders/${order.id}`, token, {
         method: 'PATCH',
         body: JSON.stringify({
           adminStatus: 'chờ xử lý',
@@ -121,21 +100,64 @@ function tokenFor(user) {
           isExplicitUnassign: true,
         }),
       });
-      expect('Mở lại đơn hoàn thành (isExplicitUnassign:true) → 200', reopenRes.s, 200);
-      expect('response.order.adminStatus === chờ xử lý', reopenRes.j.order?.adminStatus, 'chờ xử lý');
-      expect('response.order.assignedKtvId === null', reopenRes.j.order?.assignedKtvId, null);
-
-      const afterReopen = await prisma.order.findUnique({ where: { id: order.id } });
-      expect('DB adminStatus === chờ xử lý', afterReopen?.adminStatus, 'chờ xử lý');
-      expect('DB assignedKtvId === null', afterReopen?.assignedKtvId, null);
-      expect('DB mainStationId === null', afterReopen?.mainStationId, null);
-      expect('DB techStationId === null', afterReopen?.techStationId, null);
-      expect('DB appointmentTime === null', afterReopen?.appointmentTime, null);
-
-      const log = await prisma.auditLog.findFirst({
-        where: { entityType: 'Order', entityId: order.id, action: 'restored' },
+    const expectReopened = async (who, token, userId) => {
+      const res = await reopen(token);
+      expect(`${who} mở lại đơn hoàn thành → 200`, res.s, 200);
+      expect(`${who}: response.order.adminStatus`, res.j.order?.adminStatus, 'chờ xử lý');
+      expect(`${who}: response.order.assignedKtvId`, res.j.order?.assignedKtvId, null);
+      const after = await prisma.order.findUnique({ where: { id: order.id } });
+      expect(`${who}: DB adminStatus`, after?.adminStatus, 'chờ xử lý');
+      for (const f of ['assignedKtvId', 'mainStationId', 'techStationId', 'appointmentTime']) {
+        expect(`${who}: DB ${f}`, after?.[f], null);
+      }
+      const logs = await prisma.auditLog.count({
+        where: { entityType: 'Order', entityId: order.id, action: 'restored', userId },
       });
-      expect('AuditLog action === restored đã được ghi', Boolean(log), true);
+      expect(`${who}: số AuditLog restored`, logs, 1);
+    };
+
+    let limitedUser;
+    try {
+      // 1. Update thường (KHÔNG có isExplicitUnassign) phải BẢO TỒN trạng thái hoàn thành + KTV cũ
+      const guardRes = await call(`/orders/${order.id}`, tAdmin, {
+        method: 'PATCH',
+        body: JSON.stringify({ adminStatus: 'chờ xử lý', assignedKtvId: null }),
+      });
+      expect('PATCH thiếu isExplicitUnassign → 200', guardRes.s, 200);
+      const afterGuard = await prisma.order.findUnique({ where: { id: order.id } });
+      expect('không có isExplicitUnassign: giữ nguyên hoàn thành', afterGuard?.adminStatus, 'hoàn thành');
+      expect('không có isExplicitUnassign: giữ nguyên assignedKtvId', afterGuard?.assignedKtvId, ktvUser.id);
+
+      // 2. User sửa được đơn thủ công nhưng KHÔNG có ORDER_REOPEN lẫn ORDER_ASSIGN_KTV (quyền cá nhân đè ma trận role)
+      const suffix = Date.now();
+      limitedUser = await prisma.user.create({
+        data: { username: `zz_reopen_${suffix}`, passwordHash: 'x', fullName: `ZZ Reopen ${suffix}`, role: 'HOTLINE', isActive: true },
+      });
+      await prisma.userPermission.createMany({
+        data: [
+          { userId: limitedUser.id, featureKey: 'ORDER_EDIT_MANUAL', isAllowed: true },
+          { userId: limitedUser.id, featureKey: 'ORDER_REOPEN', isAllowed: false },
+          { userId: limitedUser.id, featureKey: 'ORDER_ASSIGN_KTV', isAllowed: false },
+        ],
+      });
+      const tLimited = tokenFor(limitedUser);
+      const denied = await reopen(tLimited);
+      expect('thiếu ORDER_REOPEN → 403', denied.s, 403);
+      // So nội dung lỗi vì chốt đơn thủ công cũng trả 403
+      expect('403 đến từ chốt ORDER_REOPEN', denied.j.error, 'Tài khoản của bạn không có quyền thực hiện thao tác này');
+      const afterDenied = await prisma.order.findUnique({ where: { id: order.id } });
+      expect('bị chặn: DB adminStatus không đổi', afterDenied?.adminStatus, 'hoàn thành');
+      expect('bị chặn: DB assignedKtvId không đổi', afterDenied?.assignedKtvId, ktvUser.id);
+
+      // Cấp ORDER_REOPEN, vẫn không có ORDER_ASSIGN_KTV → phải mở lại và gỡ được KTV
+      await prisma.userPermission.update({
+        where: { userId_featureKey: { userId: limitedUser.id, featureKey: 'ORDER_REOPEN' } },
+        data: { isAllowed: true },
+      });
+      await expectReopened('Chỉ có ORDER_REOPEN', tLimited, limitedUser.id);
+
+      await prisma.order.update({ where: { id: order.id }, data: completedState });
+      await expectReopened('ADMIN', tAdmin, adminUser.id);
 
       // 3. Sau khi mở lại → Hủy đơn thành công
       const cancelRes = await call(`/orders/${order.id}`, tAdmin, {
@@ -146,7 +168,8 @@ function tokenFor(user) {
       const afterCancel = await prisma.order.findUnique({ where: { id: order.id } });
       expect('DB adminStatus === hủy đơn', afterCancel?.adminStatus, 'hủy đơn');
     } finally {
-      // Rule 7: Zero Hard-Delete — đảm bảo đơn test ở trạng thái hủy đơn
+      // Rule 7: Zero Hard-Delete — khóa user test, đưa đơn test về trạng thái hủy đơn
+      if (limitedUser) await prisma.user.update({ where: { id: limitedUser.id }, data: { isActive: false } });
       await prisma.order.update({
         where: { id: order.id },
         data: { adminStatus: 'hủy đơn', cancelReason: 'ZZ sandbox reopen verify done' },
