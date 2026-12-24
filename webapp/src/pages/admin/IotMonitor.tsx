@@ -87,6 +87,13 @@ interface SerialInfo {
   activationDate?: string | null;
 }
 
+interface SerialMember {
+  id: string;
+  phone: string;
+  name: string | null;
+  createdAt: string;
+}
+
 interface Alert {
   id: string;
   deviceId: string;
@@ -249,6 +256,8 @@ export default function IotMonitor() {
   const [selectedDevice, setSelectedDevice] = useState<IotDevice | null>(null);
   const [deviceTelemetry, setDeviceTelemetry] = useState<Telemetry[]>([]);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  // Gắn kèm serial để không hiện nhầm người thân của máy vừa xem trước đó
+  const [deviceMembers, setDeviceMembers] = useState<{ serial: string; list: SerialMember[] | null } | null>(null);
   const [modalChartTab, setModalChartTab] = useState<'tds' | 'filters'>('tds');
 
   // New device modal
@@ -345,6 +354,10 @@ export default function IotMonitor() {
   const handleSelectDevice = async (device: IotDevice) => {
     setSelectedDevice(device);
     setLoadingTelemetry(true);
+    setDeviceMembers(null);
+    fetchApi(`/iot/devices/${device.serialNumber}`)
+      .then((d) => setDeviceMembers({ serial: device.serialNumber, list: d.members }))
+      .catch(() => setDeviceMembers({ serial: device.serialNumber, list: null }));
     try {
       const data = await fetchApi(`/iot/devices/${device.serialNumber}/telemetry?limit=60`);
       // Sort ascending for chart
@@ -1224,6 +1237,7 @@ export default function IotMonitor() {
         const detailRo = getFilterState(detailTel?.ro, detailTel?.roReplace, detailIndicatorType, detailTel?.roBars);
         const detailCto = getFilterState(detailTel?.cto, detailTel?.ctoReplace, detailIndicatorType, detailTel?.ctoBars);
         const detailShortModel = formatShortModel(selectedDevice.serialInfo, selectedDevice.modelConfig);
+        const detailMembers = deviceMembers?.serial === selectedDevice.serialNumber ? deviceMembers : null;
         const detailLocation = [selectedDevice.serialInfo?.address?.trim(), selectedDevice.serialInfo?.province?.trim()]
           .filter(Boolean)
           .join(', ');
@@ -1284,7 +1298,7 @@ export default function IotMonitor() {
                     title="Mở tab Thêm người thân với Serial máy này"
                   >
                     <Users size={13} />
-                    <span>Người thân</span>
+                    <span>Thêm người thân</span>
                   </button>
                 )}
                 {canControl && (
@@ -1385,6 +1399,35 @@ export default function IotMonitor() {
                     <span className="line-clamp-2">{detailLocation || 'Chưa cập nhật địa chỉ'}</span>
                   </p>
                 </div>
+              </div>
+
+              {/* Người thân đã được thêm vào máy */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5 mb-1">
+                  <Users size={13} className="text-[#1B3A6B] shrink-0" />
+                  Người Thân Đã Thêm{detailMembers?.list ? ` (${detailMembers.list.length})` : ''}
+                </span>
+                {!detailMembers ? (
+                  <p className="text-sm text-gray-400">Đang tải...</p>
+                ) : !detailMembers.list ? (
+                  <p className="text-sm text-rose-600">Không tải được danh sách người thân</p>
+                ) : detailMembers.list.length === 0 ? (
+                  <p className="text-sm text-gray-400">Chưa thêm người thân nào</p>
+                ) : (
+                  <ul className="divide-y divide-slate-200/80">
+                    {detailMembers.list.map((m) => (
+                      <li key={m.id} className="py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                        <span className="flex flex-wrap items-center gap-x-3 min-w-0">
+                          <a href={`tel:${m.phone}`} className="text-sm font-mono font-bold text-[#1B3A6B] hover:underline">
+                            {m.phone}
+                          </a>
+                          <span className="text-sm text-gray-700 truncate">{m.name || 'Chưa có tên'}</span>
+                        </span>
+                        <span className="text-xs text-gray-500">Thêm ngày {new Date(m.createdAt).toLocaleDateString('vi-VN')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
               {selectedDevice.unresolvedAlerts > 0 && (
