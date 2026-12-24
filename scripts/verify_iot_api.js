@@ -54,6 +54,21 @@ async function main() {
     check(detail.status === 200 && detail.body?.device && Array.isArray(detail.body?.recentTelemetry), `GET /devices/${d0.serialNumber} → device + recentTelemetry[]`);
     check([2, 3].includes(detail.body?.device?.modelConfig?.filterCount), `  detail có modelConfig (${JSON.stringify(detail.body?.device?.modelConfig)})`);
 
+    // Người thân đã thêm: so API với DB trên một máy đang có người thân (không in SĐT)
+    check(Array.isArray(detail.body?.members), '  detail có members[]');
+    const withMembers = await prisma.serial.findFirst({
+      where: { members: { some: {} }, serialNumber: { in: (await prisma.iotDevice.findMany({ select: { serialNumber: true } })).map(d => d.serialNumber) } },
+      select: { serialNumber: true, members: { select: { id: true } } },
+    });
+    if (withMembers) {
+      const r = await api(`/devices/${encodeURIComponent(withMembers.serialNumber)}`);
+      const got = r.body?.members || [];
+      check(got.map(m => m.id).sort().join() === withMembers.members.map(m => m.id).sort().join() && got.every(m => m.phone && 'name' in m && m.createdAt),
+        `  members khớp DB (${withMembers.serialNumber}: ${got.length} người)`);
+    } else {
+      console.log('ℹ️  Chưa có máy IoT nào có người thân — bỏ qua so khớp members');
+    }
+
     // Mục 4: mọi thiết bị đều có modelConfig
     check(list.body.devices.every(d => [2, 3].includes(d.modelConfig?.filterCount)), '  mọi device có modelConfig.filterCount 2|3');
     for (const d of list.body.devices) console.log(`     · ${d.serialNumber}: ${d.modelConfig?.model} (${d.modelConfig?.filterCount} lõi, nguồn: ${d.modelConfig?.source})`);
