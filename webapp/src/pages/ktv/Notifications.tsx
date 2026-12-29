@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getNotifications, markNotificationRead, markAllNotificationsRead, approveReport, rejectReport, fetchApi } from '../../api/client';
 import { Bell, Check, Clock, Eye, X } from 'lucide-react';
 import PullToRefresh from '../../components/PullToRefresh';
+import NoelCard from '../../components/NoelCard';
 
 export default function Notifications() {
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -214,6 +215,13 @@ export default function Notifications() {
       ) : (
         <div className="flex flex-col gap-3">
           {notifications.map((n) => {
+            if (n.rawData?.type === 'NOEL_CARD_2026') {
+              return (
+                <div key={n.id} onClick={() => !n.isRead && handleMarkAsRead(n.id)} className={n.isRead ? undefined : 'cursor-pointer'}>
+                  <NoelCard content={n.content} isRead={n.isRead} createdAt={n.createdAt} />
+                </div>
+              );
+            }
             const isDevNotification = n.rawData?.senderRole === 'DEV';
             return (
               <div
