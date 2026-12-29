@@ -33,7 +33,8 @@ const TEST_USERS = new Set((process.env.PANCAKE_CHAT_ALLOWED_USERNAMES || '').sp
 // Giữ khớp với MODEL_CODE_REGEX trong src/services/agent/memoryManager.ts (không import vì file đó kéo theo DB/Gemini)
 const MODEL_CODE_REGEX = /\b(?:UR|CR-ZX|CR|UX|W|YDZ|QY\/F)\s*-?\s*[0-9]{3,6}[A-Z0-9-]*\b/gi;
 // Giữ khớp với isRealHumanSalesAdmin trong src/services/pancakeChatPoller.ts
-const NON_HUMAN_ADMIN_NAMES = new Set(['botcake', 'pos', 'system']);
+// 'public api': tin do chính bot gửi qua API
+const NON_HUMAN_ADMIN_NAMES = new Set(['botcake', 'pos', 'system', 'public api']);
 function isRealHumanSales(m) {
   const name = (m.from?.admin_name || '').trim().toLowerCase();
   if (name) return !NON_HUMAN_ADMIN_NAMES.has(name);
