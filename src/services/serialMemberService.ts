@@ -1,6 +1,7 @@
 import prisma from '../config/database';
 import { normalizePhone } from './zaloMiniAppService';
 import { cleanSerialNumber } from './serialService';
+import { formatOrderCode } from './reportService';
 
 // Người dùng chung máy (người nhà): chủ máy thêm SĐT, người đó đăng nhập Zalo bằng SĐT của chính mình là thấy máy.
 export const MAX_SERIAL_MEMBERS = 5;
@@ -65,6 +66,33 @@ export async function listSerialMembers(serialIds: string[]) {
     : [];
   const nameByPhone = new Map(memberUsers.map(u => [normalizePhone(u.phoneNumber || ''), u.fullName]));
   return members.map(m => ({ id: m.id, serialId: m.serialId, phone: m.phone, name: nameByPhone.get(m.phone) || null, createdAt: m.createdAt }));
+}
+
+/** Mọi SĐT xem được máy trên Mini App: chủ máy (cùng điều kiện với isSerialOwner) rồi tới người thân; mỗi SĐT 1 dòng. */
+export async function listSerialViewers(serialId: string) {
+  const serial = await prisma.serial.findUnique({
+    where: { id: serialId },
+    select: {
+      customerName: true,
+      customerPhone: true,
+      order: { select: { pancakeOrderId: true, billFullName: true, billPhoneNumber: true, customer: { select: { fullName: true, phoneNumber: true } } } },
+    },
+  });
+  if (!serial) return [];
+  const { order } = serial;
+  const orderCode = order ? formatOrderCode(order.pancakeOrderId) : null;
+  const owners = [
+    { rawPhone: serial.customerPhone, name: serial.customerName, source: 'SERIAL', orderCode: null },
+    { rawPhone: order?.billPhoneNumber, name: order?.billFullName, source: 'ORDER', orderCode },
+    { rawPhone: order?.customer?.phoneNumber, name: order?.customer?.fullName, source: 'ORDER', orderCode },
+  ]
+    // SĐT lưu sai định dạng (vd bị sàn che số) thì isSerialOwner không khớp được → người đó không xem được máy
+    .filter(o => o.rawPhone && parseVnMobile(o.rawPhone) && phoneVariantsOf(o.rawPhone).includes(o.rawPhone))
+    .map(({ rawPhone, name, ...o }) => ({ ...o, phone: normalizePhone(rawPhone!), name: name || null, addedAt: null as Date | null }));
+  const members = (await listSerialMembers([serialId]))
+    .map(m => ({ phone: m.phone, name: m.name, source: 'MEMBER', orderCode: null, addedAt: m.createdAt }));
+  const all = [...owners, ...members];
+  return all.filter((v, i) => all.findIndex(x => x.phone === v.phone) === i);
 }
 
 /**
