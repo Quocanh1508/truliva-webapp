@@ -207,7 +207,7 @@ Firmware does not implement these rules, but they define which state changes mat
 | `UART_ERROR` | `uart_ok` = `false` | WARNING | `uart_ok` = `true` |
 | `PUMP_ERROR` | `pump` = `2` | CRITICAL | – (resolved by Truliva operator) |
 | `DEVICE_ERROR` | `err` > `0` | WARNING | – (resolved by Truliva operator) |
-| `OFFLINE` | `status` = `{"online":false}`, **or** no telemetry for 30 min | WARNING | Next valid telemetry message |
+| `OFFLINE` | `status` = `{"online":false}`, **or** no telemetry for longer than the silence limit (Section 4.2.2) | WARNING | Next valid telemetry message |
 | `OTA_ROLLBACK` | OTA response `status` = `"rolled_back"` | WARNING | – |
 
 The same alert type is not raised more than once per 15 minutes per device.
@@ -240,15 +240,16 @@ The device must perform these steps in order on every successful connection:
 
 | Parameter | Value |
 |---|---|
-| Factory default interval | `[DEFAULT_INTERVAL_S]` seconds (recommended: **120 s**) |
+| Factory default interval | `[DEFAULT_INTERVAL_S]` seconds (recommended: **3600 s**) |
 | Accepted range (`set_interval`) | 1–3600 seconds |
-| Maximum gap between telemetry messages | **Must stay under 30 minutes** (offline threshold) |
+| Maximum gap between telemetry messages | Offline silence limit: the larger of **30 minutes** and **2.5 × `interval`** |
 | Persistence | The interval set by `set_interval` must be stored in non-volatile memory and survive reboot and OTA. |
 
 How the interval interacts with the platform:
 
-- **Liveness is based on telemetry only.** The platform records "last seen" when a telemetry message arrives. It checks every 5 minutes and marks a device OFFLINE after **30 minutes** without telemetry, even if the broker connection and `{"online":true}` status are still up. The periodic timer must keep running whatever the sensor state, including when `uart_ok = false`.
+- **Liveness is based on telemetry only.** The platform records "last seen" when a telemetry message arrives. It checks every 5 minutes and marks a device OFFLINE when no telemetry has arrived for **30 minutes or 2.5 × `interval`, whichever is longer** (150 minutes at 3600 s), even if the broker connection and `{"online":true}` status are still up. The periodic timer must keep running whatever the sensor state, including when `uart_ok = false`.
 - **Storage window: 120 s.** Every telemetry message updates the live dashboard immediately. A history record is written when one of `tdsOut`, `ppc`, `ro`, `cto` or `err` changes, or when 120 s have passed since the last stored record. Intervals shorter than 120 s give near-real-time dashboards without bloating history. Intervals longer than 120 s give one stored record per message.
+- **Platform default: 3600 s.** If a device reports a different `interval` once its `uptime` reaches 30 minutes, the platform sends `set_interval` with 3600, or with the value an administrator chose for that device. Because periodic reports are this sparse, the event-driven reports in Section 4.2.3 are essential.
 - **Effect of `set_interval`:** apply the new value immediately, reset the periodic timer, and publish one telemetry snapshot straight away (Section 4.4.2).
 
 #### 4.2.3 Event-driven (immediate) reporting
