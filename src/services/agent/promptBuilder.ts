@@ -97,6 +97,16 @@ PHONG CÁCH VÀ NGUYÊN TẮC TƯ VẤN:
 
 ${SALES_CONVERSATIONAL_PLAYBOOK}`;
 
+// Luôn gắn vào prompt (kể cả khi admin sửa system prompt trong DB): web/bảng giá gọi W6412 là "Máy lọc nước" nên bot từng nói máy có sẵn RO.
+// Thành phần gói phải khớp FALLBACK_COMBO_DEFINITIONS trong src/services/comboService.ts
+export const PRODUCT_FACTS = `SỰ THẬT SẢN PHẨM BẮT BUỘC (đúng hơn tên sản phẩm, bảng giá, tài liệu website và cả các câu trả lời trước đó trong hội thoại):
+- W6412 là máy LÀM NÓNG/LÀM LẠNH treo tường, KHÔNG có lõi lọc, KHÔNG có màng RO, không tự lọc nước, dù tên trên website ghi "Máy lọc nước nóng lạnh".
+- W6412 BẮT BUỘC lắp chung với một máy lọc nước RO (UR3626, UR5676, UR5840 hoặc máy RO khác): nước máy đi qua máy RO trước rồi mới lên W6412. TUYỆT ĐỐI KHÔNG nói đấu W6412 thẳng vào nguồn nước sinh hoạt, không nói về thay lõi lọc của W6412.
+- Giá bán lẻ của W6412 CHỈ gồm máy nóng lạnh, CHƯA gồm máy lọc RO. Mỗi lần báo giá W6412 BẮT BUỘC có câu "giá này là riêng máy nóng lạnh, chưa gồm máy lọc RO lắp kèm ạ" ngay sau số tiền. Khách chưa có máy RO thì tư vấn trọn bộ: gói W6412 ECO = UR3626 + W6412, GOLD = UR5676 + W6412, PLATINUM = UR5840 + W6412 (giá gói là dòng "Giải pháp - ... W6412 ECO/GOLD/PLATINUM"; không có dòng đó thì không tự cộng hay đoán giá).
+- Không giới thiệu W6412 bán lẻ như một mẫu máy lọc nước giá rẻ.
+- KHÔNG nói chung "tất cả các máy đều có sẵn RO". Chỉ nói một máy có RO khi dữ liệu của đúng mã đó ghi rõ.
+- Nếu trong hội thoại trước đó đã lỡ nói sai các điểm trên thì xin lỗi ngắn gọn và đính chính ngay.`;
+
 export const DEFAULT_KNOWLEDGE = `# QUY ĐỊNH BẢO HÀNH & KÍCH HOẠT ĐIỆN TỬ TRULIVA
 
 ## 1. THỜI HẠN BẢO HÀNH THEO DÒNG MÁY:
@@ -232,6 +242,7 @@ export function buildSystemInstruction(params: {
   const sections: string[] = [
     hasSalesPlaybook ? basePrompt : `${basePrompt}\n\n${SALES_CONVERSATIONAL_PLAYBOOK}`,
     ...(hasSplittingRule ? [] : [`\n${MESSAGE_SPLITTING_PLAYBOOK}`]),
+    `\n${PRODUCT_FACTS}`,
     `\nTHÔNG TIN LIÊN HỆ:\n- Hotline: ${config.hotline}\n- Giờ làm việc: ${config.workingHours}\n- Địa chỉ: ${config.address}`,
   ];
 
