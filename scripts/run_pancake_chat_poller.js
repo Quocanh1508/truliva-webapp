@@ -5,13 +5,14 @@
  *   node scripts/vps_db_tunnel.js sandbox -- node scripts/run_pancake_chat_poller.js
  * Env (.env local): PANCAKE_PAGES_TIKTOK_PAGE_ID, PANCAKE_PAGES_TOKEN_TIKTOK,
  *   PANCAKE_CHAT_ALLOWED_USERNAMES (phân cách dấu phẩy), PANCAKE_CHAT_POLL_MS (mặc định 5000)
+ *   PANCAKE_CHAT_HANDOVER_MS (tuỳ chọn, rút ngắn thời gian nhường Sales khi test)
  * Thời gian mỗi lượt được log ở dòng "Pancake chat timing".
  */
 require('dotenv').config({ quiet: true }); // không ghi đè DATABASE_URL do tunnel truyền vào
 require('ts-node').register({ transpileOnly: true, compilerOptions: { ignoreDeprecations: '6.0' } });
 const assert = require('assert');
 const { Client } = require('pg');
-const { startPancakeChatPoller, pickPendingCustomerMessages } = require('../src/services/pancakeChatPoller');
+const { startPancakeChatPoller, pickPendingCustomerMessages, hasRecentHumanSalesTakeover } = require('../src/services/pancakeChatPoller');
 
 // Self-check: chỉ lấy tin khách sau tin cuối của page và sau mốc bật bot
 const P = 'page', t = s => `2026-12-03T08:0${s}:00.000000`;
@@ -24,6 +25,12 @@ assert.deepStrictEqual(
   ], P, Date.parse('2026-12-03T08:04:00Z')).map(m => m.id),
   ['4']
 );
+
+// Self-check: tin bot tự gửi ("Public API") không được tính là Sales đã tham gia
+const takeover = admin_name => hasRecentHumanSalesTakeover(
+  [{ id: '1', from: { id: P, admin_name }, inserted_at: t(1) }], P, Date.parse('2026-12-03T08:04:00Z'));
+assert.strictEqual(takeover('Public API'), false);
+assert.strictEqual(takeover('Nguyễn Văn A'), true);
 
 const { stripMarkdown } = require('../src/services/agent/outputFallback');
 assert.strictEqual(
@@ -53,5 +60,6 @@ assert.strictEqual(
     allowedUsernames: new Set(allowed),
     intervalMs: Number(process.env.PANCAKE_CHAT_POLL_MS) || 5000,
     unreadableTagName: process.env.PANCAKE_CHAT_UNREADABLE_TAG || 'Bot không đọc được',
+    humanHandoverMs: Number(process.env.PANCAKE_CHAT_HANDOVER_MS) || undefined, // trống = mặc định 12h
   });
 })().catch(err => { console.error(err); process.exit(1); });
