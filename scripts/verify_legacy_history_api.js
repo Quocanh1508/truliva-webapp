@@ -34,9 +34,9 @@ async function main() {
   check(badPhone[0].n === 0, `mọi SĐT chính đúng chuẩn 10 số (${badPhone[0].n} sai)`);
   if (!total) return;
 
-  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, select: { id: true, role: true, group: true } });
+  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, select: { id: true, role: true, group: true, tokenVersion: true } });
   if (!admin) throw new Error('Không tìm thấy tài khoản ADMIN đang hoạt động');
-  const tok = jwt.sign({ id: admin.id, role: admin.role, group: admin.group }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const tok = jwt.sign({ id: admin.id, role: admin.role, group: admin.group, tv: admin.tokenVersion }, process.env.JWT_SECRET, { expiresIn: '5m' });
   const api = async (qs) => {
     const t0 = Date.now();
     const r = await fetch(`${BASE}/search-customer?${qs}`, { headers: { Authorization: `Bearer ${tok}` } });
@@ -77,13 +77,13 @@ async function main() {
 
   // 6. User KHÔNG có quyền HOTLINE_SEARCH_CUSTOMER tra theo SĐT (nhánh được miễn quyền) → không thấy dữ liệu cũ
   const { checkDynamicPermission } = require('../src/middleware/authSession');
-  const candidates = await prisma.user.findMany({ where: { isActive: true, role: { notIn: ['ADMIN', 'DEV'] } }, select: { id: true, role: true, group: true }, take: 200 });
+  const candidates = await prisma.user.findMany({ where: { isActive: true, role: { notIn: ['ADMIN', 'DEV'] } }, select: { id: true, role: true, group: true, tokenVersion: true }, take: 200 });
   let noPerm = null;
   for (const u of candidates) {
     if (!(await checkDynamicPermission(u.role, 'HOTLINE_SEARCH_CUSTOMER', u.group, u.id))) { noPerm = u; break; }
   }
   if (noPerm) {
-    const t2 = jwt.sign({ id: noPerm.id, role: noPerm.role, group: noPerm.group }, process.env.JWT_SECRET, { expiresIn: '5m' });
+    const t2 = jwt.sign({ id: noPerm.id, role: noPerm.role, group: noPerm.group, tv: noPerm.tokenVersion }, process.env.JWT_SECRET, { expiresIn: '5m' });
     const r = await fetch(`${BASE}/search-customer?q=${withPhone.customerPhone}`, { headers: { Authorization: `Bearer ${t2}` } });
     const b = await r.json().catch(() => null);
     check(r.status !== 200 || !(b?.legacyServiceHistory?.length), `user không có quyền (${noPerm.role}) tra SĐT → không thấy dữ liệu cũ (HTTP ${r.status})`);
@@ -92,9 +92,9 @@ async function main() {
   }
 
   // 7. Tài khoản khách hàng (group CUSTOMER) bị chặn 403 ở tra cứu và danh sách phiếu Hotline
-  const cust = await prisma.user.findFirst({ where: { isActive: true, group: 'CUSTOMER' }, select: { id: true, role: true, group: true } });
+  const cust = await prisma.user.findFirst({ where: { isActive: true, group: 'CUSTOMER' }, select: { id: true, role: true, group: true, tokenVersion: true } });
   if (cust) {
-    const t3 = jwt.sign({ id: cust.id, role: cust.role, group: cust.group }, process.env.JWT_SECRET, { expiresIn: '5m' });
+    const t3 = jwt.sign({ id: cust.id, role: cust.role, group: cust.group, tv: cust.tokenVersion }, process.env.JWT_SECRET, { expiresIn: '5m' });
     for (const p of [`/search-customer?q=${withPhone.customerPhone}`, '/']) {
       const r = await fetch(`${BASE}${p}`, { headers: { Authorization: `Bearer ${t3}` } });
       check(r.status === 403, `tài khoản CUSTOMER gọi ${p.split('?')[0]} → 403 (HTTP ${r.status})`);
