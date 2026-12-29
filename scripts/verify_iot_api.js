@@ -54,19 +54,23 @@ async function main() {
     check(detail.status === 200 && detail.body?.device && Array.isArray(detail.body?.recentTelemetry), `GET /devices/${d0.serialNumber} → device + recentTelemetry[]`);
     check([2, 3].includes(detail.body?.device?.modelConfig?.filterCount), `  detail có modelConfig (${JSON.stringify(detail.body?.device?.modelConfig)})`);
 
-    // Người thân đã thêm: so API với DB trên một máy đang có người thân (không in SĐT)
-    check(Array.isArray(detail.body?.members), '  detail có members[]');
-    const withMembers = await prisma.serial.findFirst({
-      where: { members: { some: {} }, serialNumber: { in: (await prisma.iotDevice.findMany({ select: { serialNumber: true } })).map(d => d.serialNumber) } },
-      select: { serialNumber: true, members: { select: { id: true } } },
-    });
-    if (withMembers) {
-      const r = await api(`/devices/${encodeURIComponent(withMembers.serialNumber)}`);
-      const got = r.body?.members || [];
-      check(got.map(m => m.id).sort().join() === withMembers.members.map(m => m.id).sort().join() && got.every(m => m.phone && 'name' in m && m.createdAt),
-        `  members khớp DB (${withMembers.serialNumber}: ${got.length} người)`);
-    } else {
-      console.log('ℹ️  Chưa có máy IoT nào có người thân — bỏ qua so khớp members');
+    // Người xem được máy: mỗi SĐT API trả về phải đúng là chủ máy / người thân trong DB (không in SĐT)
+    check(Array.isArray(detail.body?.viewers), '  detail có viewers[]');
+    const { isSerialOwner, phoneVariantsOf } = require('../src/services/serialMemberService');
+    const iotSerials = (await prisma.iotDevice.findMany({ select: { serialNumber: true } })).map(d => d.serialNumber);
+    const pick = (label, where) => prisma.serial.findFirst({ where: { serialNumber: { in: iotSerials }, ...where }, select: { id: true, serialNumber: true, members: true } }).then(s => ({ label, s }));
+    for (const { label, s } of await Promise.all([
+      pick('có người thân', { members: { some: {} } }),
+      pick('có đơn', { order: { billPhoneNumber: { startsWith: '0' } } }),
+    ])) {
+      if (!s) { console.log(`ℹ️  Chưa có máy IoT nào ${label} — bỏ qua`); continue; }
+      const viewers = (await api(`/devices/${encodeURIComponent(s.serialNumber)}`)).body?.viewers || [];
+      let ok = viewers.length > 0 && new Set(viewers.map(v => v.phone)).size === viewers.length;
+      for (const v of viewers) {
+        ok = ok && (v.source === 'MEMBER' ? s.members.some(m => m.phone === v.phone) : await isSerialOwner(s.id, phoneVariantsOf(v.phone)));
+      }
+      ok = ok && s.members.every(m => viewers.some(v => v.phone === m.phone));
+      check(ok, `  viewers khớp DB, máy ${label} (${s.serialNumber}: ${viewers.map(v => v.source).join(', ')})`);
     }
 
     // Mục 4: mọi thiết bị đều có modelConfig
