@@ -204,7 +204,7 @@ export default function AiAssistantManage() {
   const [sessions, setSessions] = useState<ChatSessionItem[]>([]);
   const [sessionStats, setSessionStats] = useState<SessionStats | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(false);
-  const [sessionChannelFilter, setSessionChannelFilter] = useState<'ALL' | 'PLAYGROUND' | 'FACEBOOK' | 'ZALO' | 'WEB'>('ALL');
+  const [sessionChannelFilter, setSessionChannelFilter] = useState<'ALL' | 'PLAYGROUND' | 'FACEBOOK' | 'TIKTOK' | 'ZALO' | 'WEB'>('ALL');
   const [sessionSearch, setSessionSearch] = useState('');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sessionDetail, setSessionDetail] = useState<any | null>(null);
@@ -893,7 +893,7 @@ export default function AiAssistantManage() {
               <div className="pt-2 border-t border-gray-100 flex items-center justify-between">
                 <div>
                   <h4 className="text-sm font-bold text-gray-900">Kích hoạt phản hồi tự động</h4>
-                  <p className="text-xs text-gray-500">Bật/tắt AI tự động trả lời khách hàng trên Fanpage Truliva</p>
+                  <p className="text-xs text-gray-500">Bật/tắt AI tự động trả lời khách hàng trên Fanpage & TikTok Truliva</p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
                   <input
@@ -2542,6 +2542,7 @@ export default function AiAssistantManage() {
                 { id: 'ALL', label: 'Tất cả kênh' },
                 { id: 'PLAYGROUND', label: 'Playground Thử Nghiệm' },
                 { id: 'FACEBOOK', label: 'Facebook Fanpage' },
+                { id: 'TIKTOK', label: 'TikTok' },
                 { id: 'ZALO', label: 'Zalo' },
                 { id: 'WEB', label: 'Web' }
               ].map(tab => (
@@ -2614,6 +2615,8 @@ export default function AiAssistantManage() {
                               ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/60'
                               : s.channel === 'FACEBOOK'
                               ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
+                              : s.channel === 'TIKTOK'
+                              ? 'bg-gray-900 text-white border border-gray-800'
                               : 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
                           }`}>
                             {s.channel}
@@ -2874,7 +2877,15 @@ export default function AiAssistantManage() {
                         Chi Tiết Phiên Hội Thoại
                       </span>
                       {sessionDetail && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          sessionDetail.channel === 'PLAYGROUND'
+                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            : sessionDetail.channel === 'FACEBOOK'
+                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                            : sessionDetail.channel === 'TIKTOK'
+                            ? 'bg-gray-900 text-white border border-gray-800'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}>
                           {sessionDetail.channel}
                         </span>
                       )}

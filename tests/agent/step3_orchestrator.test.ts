@@ -291,3 +291,74 @@ test('Step 3.4: Total Gemini outage returns contextual fallback reply and NEVER 
     process.env.GEMINI_API_KEY = prevKey;
   }
 });
+
+test('Step 3.5: TIKTOK channel names session "Khách TikTok: ..." and respects isEnabled=false', async () => {
+  invalidateAgentConfigCache();
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'test-key';
+
+  try {
+    let createdSessionData: any = null;
+    const { prisma } = createBaseMockPrisma({
+      aiChatSession: {
+        findUnique: async () => null,
+        findFirst: async () => null,
+        create: async (args: any) => {
+          createdSessionData = args?.data;
+          return { id: 'sess-tt-1', ...args?.data };
+        },
+        update: async (args: any) => ({ id: args?.where?.id || 'sess-tt-1' }),
+      },
+    });
+    const mm = new MemoryManager(false);
+
+    const res = await runAgentTurn(
+      {
+        channel: 'TIKTOK',
+        sessionKey: 'PANCAKE_ttm_123',
+        userName: 'Khách TikTok (user_demo)',
+        message: 'Xin giá máy UR5840',
+      },
+      {
+        prisma: prisma as any,
+        memoryManager: mm,
+        searchRagFn: (async () => []) as any,
+        httpPost: (async () => ({
+          data: {
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Dạ UR5840 giá 18.900.000 đ ạ.' }] } }],
+            usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 12, totalTokenCount: 52 },
+          },
+        })) as any,
+      }
+    );
+
+    assert.equal(res.sessionId, 'sess-tt-1');
+    assert.equal(createdSessionData.channel, 'TIKTOK');
+    assert.equal(createdSessionData.title, 'Khách TikTok: Xin giá máy UR5840');
+
+    // Khi isEnabled = false -> bỏ qua trả lời tự động cho TIKTOK
+    invalidateAgentConfigCache();
+    const { prisma: disabledPrisma } = createBaseMockPrisma({
+      aiBotConfig: {
+        findUnique: async () => ({
+          isEnabled: false,
+          syncCatalog: true,
+          hotline: '1900 63 84 63',
+          workingHours: '08:00 - 18:00',
+          address: '65 Đường 42-AP',
+          systemPrompt: 'SYSTEM_PROMPT_TEST',
+          knowledgeText: 'KNOWLEDGE_TEST',
+          faqs: [],
+        }),
+      },
+    });
+    const skipped = await runAgentTurn(
+      { channel: 'TIKTOK', sessionKey: 'PANCAKE_ttm_456', message: 'Chào shop' },
+      { prisma: disabledPrisma as any, memoryManager: mm }
+    );
+    assert.equal(skipped.skippedDisabled, true);
+    assert.equal(skipped.reply, '');
+  } finally {
+    process.env.GEMINI_API_KEY = prevKey;
+  }
+});

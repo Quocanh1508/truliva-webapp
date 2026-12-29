@@ -68,6 +68,21 @@ const ZERO_TOKENS: TokenUsage = {
   totalTokens: 0,
 };
 
+function buildSessionTitle(channel: AgentTurnInput['channel'], message: string): string {
+  const cleanPreview = (message || '').trim() || 'Tin nhắn mới';
+  if (channel === 'PLAYGROUND') {
+    return cleanPreview.substring(0, 80);
+  }
+  const channelLabelMap: Record<string, string> = {
+    FACEBOOK: 'Khách Facebook',
+    TIKTOK: 'Khách TikTok',
+    ZALO: 'Khách Zalo',
+    WEB: 'Khách Web',
+  };
+  const prefix = channelLabelMap[channel] || `Khách ${channel}`;
+  return `${prefix}: ${cleanPreview.slice(0, 50)}`;
+}
+
 async function persistChatTurnSafely(params: {
   prismaClient: typeof defaultPrisma;
   input: AgentTurnInput;
@@ -93,13 +108,10 @@ async function persistChatTurnSafely(params: {
     }
 
     if (!chatSession) {
-      const cleanPreview = (input.message || '').trim() || 'Tin nhắn mới';
       chatSession = await prismaClient.aiChatSession.create({
         data: {
           sessionCode: isPlayground ? undefined : input.sessionKey,
-          title: isPlayground
-            ? cleanPreview.substring(0, 80)
-            : `Khách Facebook: ${cleanPreview.slice(0, 50)}`,
+          title: buildSessionTitle(input.channel, input.message),
           channel: input.channel,
           userId: input.userId || null,
           userName: input.userName || (isPlayground ? 'Admin / Dev' : `Khách (${input.sessionKey.slice(-4)})`),
@@ -175,7 +187,7 @@ export async function runAgentTurn(
 
   // 1. Config check
   const config = await loadAgentConfig({ prisma: prismaClient });
-  if (input.channel === 'FACEBOOK' && !config.isEnabled) {
+  if ((input.channel === 'FACEBOOK' || input.channel === 'TIKTOK') && !config.isEnabled) {
     logger.info('AI Bot is disabled in admin settings, skipping reply', {
       sessionKey: input.sessionKey,
     });
