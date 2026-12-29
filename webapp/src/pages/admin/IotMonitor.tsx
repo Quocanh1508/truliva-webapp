@@ -87,11 +87,13 @@ interface SerialInfo {
   activationDate?: string | null;
 }
 
-interface SerialMember {
-  id: string;
+// Người xem được máy trên Mini App: chủ máy (theo serial / theo đơn) và người thân được thêm
+interface SerialViewer {
   phone: string;
   name: string | null;
-  createdAt: string;
+  source: 'SERIAL' | 'ORDER' | 'MEMBER';
+  orderCode: string | null;
+  addedAt: string | null;
 }
 
 interface Alert {
@@ -184,6 +186,23 @@ function describeLastCommand(c: LastCommand): { text: string; className: string 
   }
 }
 
+// Tên ngắn của các loại cảnh báo do src/services/mqttService.ts tạo
+const ALERT_LABELS: Record<string, string> = {
+  OFFLINE: 'Mất kết nối',
+  UNSTABLE_CONNECTION: 'Kết nối chập chờn',
+  UART_ERROR: 'Lỗi UART',
+  TDS_HIGH: 'TDS cao',
+  TDS_CRITICAL: 'TDS rất cao',
+  FILTER_PPC_REPLACE: 'Cần thay lõi PGP',
+  FILTER_PCB_REPLACE: 'Cần thay lõi PCB',
+  FILTER_RO_REPLACE: 'Cần thay màng RO',
+  FILTER_CTO_REPLACE: 'Cần thay lõi CTO',
+  PUMP_ERROR: 'Lỗi bơm',
+  DEVICE_ERROR: 'Máy báo mã lỗi',
+  OTA_ROLLBACK: 'Cập nhật firmware thất bại',
+};
+const alertLabel = (type: string) => ALERT_LABELS[type] || type;
+
 // ── Helpers ──
 function formatUptime(seconds?: number | null): string {
   if (seconds == null) return '--';
@@ -256,8 +275,8 @@ export default function IotMonitor() {
   const [selectedDevice, setSelectedDevice] = useState<IotDevice | null>(null);
   const [deviceTelemetry, setDeviceTelemetry] = useState<Telemetry[]>([]);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
-  // Gắn kèm serial để không hiện nhầm người thân của máy vừa xem trước đó
-  const [deviceMembers, setDeviceMembers] = useState<{ serial: string; list: SerialMember[] | null } | null>(null);
+  // Gắn kèm serial để không hiện nhầm người của máy vừa xem trước đó
+  const [deviceViewers, setDeviceViewers] = useState<{ serial: string; list: SerialViewer[] | null } | null>(null);
   const [modalChartTab, setModalChartTab] = useState<'tds' | 'filters'>('tds');
 
   // New device modal
@@ -354,10 +373,10 @@ export default function IotMonitor() {
   const handleSelectDevice = async (device: IotDevice) => {
     setSelectedDevice(device);
     setLoadingTelemetry(true);
-    setDeviceMembers(null);
+    setDeviceViewers(null);
     fetchApi(`/iot/devices/${device.serialNumber}`)
-      .then((d) => setDeviceMembers({ serial: device.serialNumber, list: d.members }))
-      .catch(() => setDeviceMembers({ serial: device.serialNumber, list: null }));
+      .then((d) => setDeviceViewers({ serial: device.serialNumber, list: d.viewers }))
+      .catch(() => setDeviceViewers({ serial: device.serialNumber, list: null }));
     try {
       const data = await fetchApi(`/iot/devices/${device.serialNumber}/telemetry?limit=60`);
       // Sort ascending for chart
@@ -786,7 +805,7 @@ export default function IotMonitor() {
                             : 'bg-amber-200 text-amber-800'
                         }`}
                       >
-                        {alert.alertType}
+                        {alertLabel(alert.alertType)}
                       </span>
                       {alert.device?.isMuted && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-200 text-amber-900">
@@ -874,7 +893,10 @@ export default function IotMonitor() {
               if (ctoState?.isCritical) redReasons.push('Lõi 3 (CTO) báo đỏ');
               if (isTdsCritical) redReasons.push(`TDS cao (${tel!.tdsOut} ppm)`);
               if (redReasons.length === 0 && device.unresolvedAlerts > 0 && !device.isMuted) {
-                redReasons.push(`${device.unresolvedAlerts} cảnh báo lỗi`);
+                const labels = alerts
+                  .filter((a) => a.device?.serialNumber === device.serialNumber)
+                  .map((a) => alertLabel(a.alertType));
+                redReasons.push(...(labels.length > 0 ? labels : [`${device.unresolvedAlerts} cảnh báo lỗi`]));
               }
 
               const isRedCard = redReasons.length > 0;
@@ -1141,7 +1163,7 @@ export default function IotMonitor() {
                             e.stopPropagation();
                             setCommandDevice(device);
                             setSelectedCommand('set_interval');
-                            setCommandParam(String(tel?.interval || 120));
+                            setCommandParam(String(tel?.interval || 3600));
                             setShowCommandModal(true);
                           }}
                           className={`w-9 h-9 rounded-xl transition-all flex items-center justify-center shrink-0 cursor-pointer active:scale-95 border ${
@@ -1237,7 +1259,8 @@ export default function IotMonitor() {
         const detailRo = getFilterState(detailTel?.ro, detailTel?.roReplace, detailIndicatorType, detailTel?.roBars);
         const detailCto = getFilterState(detailTel?.cto, detailTel?.ctoReplace, detailIndicatorType, detailTel?.ctoBars);
         const detailShortModel = formatShortModel(selectedDevice.serialInfo, selectedDevice.modelConfig);
-        const detailMembers = deviceMembers?.serial === selectedDevice.serialNumber ? deviceMembers : null;
+        const detailViewers = deviceViewers?.serial === selectedDevice.serialNumber ? deviceViewers : null;
+        const detailAlerts = alerts.filter((a) => a.device?.serialNumber === selectedDevice.serialNumber);
         const detailLocation = [selectedDevice.serialInfo?.address?.trim(), selectedDevice.serialInfo?.province?.trim()]
           .filter(Boolean)
           .join(', ');
@@ -1308,7 +1331,7 @@ export default function IotMonitor() {
                       onClick={() => {
                         setCommandDevice(selectedDevice);
                         setSelectedCommand('set_interval');
-                        setCommandParam(String(detailTel?.interval || 120));
+                        setCommandParam(String(detailTel?.interval || 3600));
                         setShowCommandModal(true);
                       }}
                       className="px-2.5 py-1.5 sm:px-3 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#1B3A6B] border border-blue-200 transition-colors flex items-center gap-1.5 cursor-pointer flex-1 sm:flex-initial justify-center"
@@ -1401,29 +1424,33 @@ export default function IotMonitor() {
                 </div>
               </div>
 
-              {/* Người thân đã được thêm vào máy */}
+              {/* Chủ máy và người thân xem được máy trên Mini App */}
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
                 <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5 mb-1">
                   <Users size={13} className="text-[#1B3A6B] shrink-0" />
-                  Người Thân Đã Thêm{detailMembers?.list ? ` (${detailMembers.list.length})` : ''}
+                  Người Xem Được Máy{detailViewers?.list ? ` (${detailViewers.list.length})` : ''}
                 </span>
-                {!detailMembers ? (
+                {!detailViewers ? (
                   <p className="text-sm text-gray-400">Đang tải...</p>
-                ) : !detailMembers.list ? (
-                  <p className="text-sm text-rose-600">Không tải được danh sách người thân</p>
-                ) : detailMembers.list.length === 0 ? (
-                  <p className="text-sm text-gray-400">Chưa thêm người thân nào</p>
+                ) : !detailViewers.list ? (
+                  <p className="text-sm text-rose-600">Không tải được danh sách người xem được máy</p>
+                ) : detailViewers.list.length === 0 ? (
+                  <p className="text-sm text-gray-400">Chưa có ai xem được máy này</p>
                 ) : (
                   <ul className="divide-y divide-slate-200/80">
-                    {detailMembers.list.map((m) => (
-                      <li key={m.id} className="py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                    {detailViewers.list.map((v) => (
+                      <li key={v.phone} className="py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                         <span className="flex flex-wrap items-center gap-x-3 min-w-0">
-                          <a href={`tel:${m.phone}`} className="text-sm font-mono font-bold text-[#1B3A6B] hover:underline">
-                            {m.phone}
+                          <a href={`tel:${v.phone}`} className="text-sm font-mono font-bold text-[#1B3A6B] hover:underline">
+                            {v.phone}
                           </a>
-                          <span className="text-sm text-gray-700 truncate">{m.name || 'Chưa có tên'}</span>
+                          <span className="text-sm text-gray-700 truncate">{v.name || 'Chưa có tên'}</span>
                         </span>
-                        <span className="text-xs text-gray-500">Thêm ngày {new Date(m.createdAt).toLocaleDateString('vi-VN')}</span>
+                        <span className="text-xs text-gray-500">
+                          {v.source === 'MEMBER'
+                            ? `Người thân • thêm ngày ${new Date(v.addedAt!).toLocaleDateString('vi-VN')}`
+                            : v.source === 'ORDER' ? `Chủ máy • theo đơn ${v.orderCode}` : 'Chủ máy • theo serial'}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -1431,11 +1458,22 @@ export default function IotMonitor() {
               </div>
 
               {selectedDevice.unresolvedAlerts > 0 && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-900 text-xs p-3 rounded-xl font-semibold flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
+                <div className="bg-rose-50 border border-rose-200 text-rose-900 text-xs p-3 rounded-xl flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2 min-w-0">
                     <AlertTriangle size={16} className="text-rose-600 shrink-0" />
-                    <span>Thiết bị đang có <strong>{selectedDevice.unresolvedAlerts}</strong> cảnh báo chưa xử lý.</span>
-                  </span>
+                    <div className="min-w-0">
+                      <p className="font-semibold">Thiết bị đang có <strong>{selectedDevice.unresolvedAlerts}</strong> cảnh báo chưa xử lý.</p>
+                      <ul>
+                        {detailAlerts.map((a) => (
+                          <li key={a.id} className="mt-2">
+                            <p className="text-sm font-bold">{alertLabel(a.alertType)}</p>
+                            <p className="text-sm break-words">{a.message}</p>
+                            <p className="text-gray-600 mt-0.5">Bắt đầu lúc {new Date(a.createdAt).toLocaleString('vi-VN')}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                   {canControl && (
                     <button
                       type="button"
@@ -1911,6 +1949,7 @@ export default function IotMonitor() {
                       { label: '2 phút (120s)', val: '120' },
                       { label: '5 phút (300s)', val: '300' },
                       { label: '10 phút (600s)', val: '600' },
+                      { label: '1 giờ (3600s, mặc định)', val: '3600' },
                     ].map((btn) => (
                       <button
                         key={btn.val}
