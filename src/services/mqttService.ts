@@ -19,13 +19,30 @@ const RESPONSE_TOPIC = 'truliva/devices/+/command/response';
 const ALERT_THRESHOLDS = {
   TDS_HIGH: 50,        // TDS out > 50 → WARNING
   TDS_CRITICAL: 100,   // TDS out > 100 → CRITICAL
-  OFFLINE_MINUTES: 30,  // Không gửi data > 30 phút → WARNING
+  OFFLINE_MINUTES: 30,  // Không gửi data > 30 phút → WARNING (máy gửi thưa hơn: xem offlineLimitMinutes)
 };
+
+// ── Tần suất gửi mặc định ──
+// Mọi máy gửi 1 giờ/lần (3600 là mức tối đa firmware nhận). Admin đổi riêng máy nào thì giữ theo configJson.interval của máy đó.
+const DEFAULT_REPORT_INTERVAL_S = 3600;
+// Chip vừa khởi động giữ nhịp cũ 30 phút: firmware 1.2.0 không gửi ngay khi chỉ số đổi, KTV đang lắp cần thấy kết quả liền.
+const INTERVAL_APPLY_MIN_UPTIME_S = 30 * 60;
+const INTERVAL_RETRY_MS = 15 * 60 * 1000;
 
 // ── Chống "nhấp nháy" cảnh báo ──
 // Một loại cảnh báo chỉ có tối đa 1 bản ghi đang mở cho mỗi máy. Sau khi được xử lý (tự động hoặc thủ công),
 // cùng loại cảnh báo chỉ được mở lại sau thời gian chờ này — tránh spam khi chỉ số dao động quanh ngưỡng.
 const ALERT_REOPEN_COOLDOWN_MS = 15 * 60 * 1000;
+
+// Chip nối lại khi broker còn giữ phiên cũ thì broker vẫn phát {"online":false} rồi {"online":true} ngay sau đó.
+// Chỉ báo OFFLINE khi máy vẫn mất kết nối sau thời gian này.
+const OFFLINE_ALERT_DELAY_MS = 5 * 60 * 1000;
+
+// Kết nối chập chờn: số lần rớt mỗi giờ, tính từ bộ đếm `reconnects` do chip gửi.
+// Mở ở 6, đóng khi dưới 3 để cảnh báo không nhấp nháy quanh ngưỡng.
+const UNSTABLE_WINDOW_MS = 60 * 60 * 1000;
+const UNSTABLE_OPEN_DROPS = 6;
+const UNSTABLE_CLOSE_DROPS = 3;
 
 // ── Telemetry Storage Throttle Configuration ──
 // Tiết chế lưu DB: Chỉ ghi bản ghi mới vào iot_telemetry khi có thay đổi chỉ số
@@ -288,12 +305,31 @@ async function handleTelemetryMessage(topicSerial: string, payload: Buffer) {
 
     // 5. Thông báo 1 lần duy nhất cho KTV (cửa sổ 24h) khi chip kết nối & đọc bo mạch thành công
     await notifyKtvOnFirstActivation(device.id, topicSerial, device.configJson, data, t);
+
+    // 6. Đưa máy về tần suất gửi mong muốn nếu đang lệch
+    await applyReportInterval(device, data);
   } catch (error: any) {
     logger.error('MQTT: Error processing telemetry', {
       serial: topicSerial,
       error: error.message
     });
   }
+}
+
+// ── Tự gửi set_interval khi máy đang chạy lệch tần suất mong muốn ──
+const intervalAppliedAt = new Map<string, number>();
+
+async function applyReportInterval(device: { id: string; serialNumber: string; configJson: any }, data: any) {
+  // Sandbox và máy dev dùng chung broker với máy thật của khách: chỉ production được tự gửi lệnh
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const wanted = Number(device.configJson?.interval) || DEFAULT_REPORT_INTERVAL_S;
+  if (data.interval == null || Number(data.interval) === wanted) return;
+  if (!(Number(data.uptime) >= INTERVAL_APPLY_MIN_UPTIME_S)) return;
+  if (Date.now() - (intervalAppliedAt.get(device.serialNumber) || 0) < INTERVAL_RETRY_MS) return;
+
+  intervalAppliedAt.set(device.serialNumber, Date.now());
+  await publishCommand(device, 'set_interval', { interval: wanted }, 'Tự động');
 }
 
 // ── Thông báo 1 lần cho KTV khi chip kích hoạt thành công (Wi-Fi + UART OK + có chỉ số) ──
@@ -648,6 +684,31 @@ async function checkAlerts(
   }
 }
 
+// ── Hẹn giờ cảnh báo OFFLINE ──
+// Chỉ nằm trong RAM: backend khởi động lại thì broker gửi lại status (retained) và hẹn giờ được đặt lại.
+const offlineAlertTimers = new Map<string, NodeJS.Timeout>();
+
+function cancelOfflineAlert(serial: string) {
+  clearTimeout(offlineAlertTimers.get(serial));
+  offlineAlertTimers.delete(serial);
+}
+
+function scheduleOfflineAlert(serial: string) {
+  if (offlineAlertTimers.has(serial)) return;
+  offlineAlertTimers.set(serial, setTimeout(() => {
+    offlineAlertTimers.delete(serial);
+    enqueueForDevice(serial, async () => {
+      const device = await prisma.iotDevice.findUnique({ where: { serialNumber: serial } });
+      if (!device || device.isOnline || device.isMuted || device.isArchived) return;
+      await raiseAlert(device.id, serial, {
+        type: 'OFFLINE',
+        severity: 'WARNING',
+        message: `📡 Máy ${serial} đã mất kết nối.`,
+      });
+    }).catch((err: any) => logger.error('MQTT: Offline alert error', { serial, error: err.message }));
+  }, OFFLINE_ALERT_DELAY_MS));
+}
+
 // ── Handle device status (LWT) ──
 async function handleStatusMessage(serial: string, payload: Buffer) {
   try {
@@ -668,17 +729,8 @@ async function handleStatusMessage(serial: string, payload: Buffer) {
       data: { isOnline }
     });
 
-    if (!isOnline) {
-      if (device.isMuted) {
-        logger.debug('MQTT: Device is muted, skipping offline alert', { serial });
-      } else {
-        await raiseAlert(device.id, serial, {
-          type: 'OFFLINE',
-          severity: 'WARNING',
-          message: `📡 Máy ${serial} đã mất kết nối.`,
-        });
-      }
-    }
+    if (isOnline) cancelOfflineAlert(serial);
+    else scheduleOfflineAlert(serial);
 
     logger.info('MQTT: Device status changed', { serial, online: isOnline });
   } catch (e: any) {
@@ -815,7 +867,9 @@ export async function publishCommand(
 
   // Ghi lệnh TRƯỚC khi publish để phản hồi (có thể về rất nhanh) luôn tìm thấy lệnh tương ứng
   await mergeDeviceConfig(device.id, {
-    lastCommand: { id: requestId, cmd: command, params, status: 'sent', sentAt: new Date().toISOString(), sentBy: sentBy || null }
+    lastCommand: { id: requestId, cmd: command, params, status: 'sent', sentAt: new Date().toISOString(), sentBy: sentBy || null },
+    // Lưu tần suất mong muốn ngay lúc gửi, để applyReportInterval không kéo máy về mặc định trước khi chip kịp phản hồi
+    ...(command === 'set_interval' && { interval: params.interval })
   });
 
   const client = mqttClient;
@@ -840,20 +894,29 @@ export async function publishCommand(
 // ── Offline detection scheduler ──
 let offlineCheckInterval: NodeJS.Timeout | null = null;
 
+// Máy gửi thưa thì phải lỡ hơn 2 chu kỳ mới tính là mất dữ liệu (rút điện/mất mạng đã có status LWT báo sau 5 phút)
+function offlineLimitMinutes(latestPayload: any): number {
+  return Math.max(ALERT_THRESHOLDS.OFFLINE_MINUTES, Math.round((Number(latestPayload?.interval) || 0) * 2.5 / 60));
+}
+
 async function checkOfflineDevices() {
   try {
-    const threshold = new Date(Date.now() - ALERT_THRESHOLDS.OFFLINE_MINUTES * 60 * 1000);
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60 * 1000);
 
     // Find devices that were online but haven't sent data recently (bỏ qua máy đã lưu trữ)
     const staleDevices = await prisma.iotDevice.findMany({
       where: {
         isArchived: false,
         isOnline: true,
-        lastSeenAt: { lt: threshold }
+        lastSeenAt: { lt: minutesAgo(ALERT_THRESHOLDS.OFFLINE_MINUTES) }
       }
     });
 
     for (const device of staleDevices) {
+      const limit = offlineLimitMinutes(device.latestPayload);
+      const threshold = minutesAgo(limit);
+      if (device.lastSeenAt! >= threshold) continue;
+
       await enqueueForDevice(device.serialNumber, async () => {
         // Cập nhật có điều kiện: nếu telemetry vừa tới (lastSeenAt mới) thì không đánh offline nữa
         const result = await prisma.iotDevice.updateMany({
@@ -865,13 +928,52 @@ async function checkOfflineDevices() {
         const created = await raiseAlert(device.id, device.serialNumber, {
           type: 'OFFLINE',
           severity: 'WARNING',
-          message: `📡 Máy ${device.serialNumber} mất kết nối (không gửi dữ liệu > ${ALERT_THRESHOLDS.OFFLINE_MINUTES} phút).`,
+          message: `📡 Máy ${device.serialNumber} mất kết nối (không gửi dữ liệu > ${limit} phút).`,
         });
         if (created) logger.warn('MQTT: Device marked offline', { serial: device.serialNumber });
       });
     }
   } catch (error: any) {
     logger.error('MQTT: Offline check error', { error: error.message });
+  }
+}
+
+// ── Phát hiện kết nối chập chờn ──
+// Máy rớt rồi nối lại ngay không còn mở cảnh báo OFFLINE, nên cần báo riêng để lỗi mạng tại nhà khách không bị che mất.
+async function checkUnstableConnections() {
+  try {
+    const devices = await prisma.iotDevice.findMany({
+      where: { isArchived: false, latestPayloadAt: { gte: new Date(Date.now() - UNSTABLE_WINDOW_MS) } },
+      select: { id: true, serialNumber: true, isMuted: true, latestPayload: true, latestPayloadAt: true }
+    });
+
+    for (const device of devices) {
+      // So với gói cách gói mới nhất khoảng 1 giờ trở lên (trừ hao 5 phút), vì máy gửi 1 giờ/lần chỉ có 1 gói trong 1 giờ
+      const latestAt = device.latestPayloadAt!.getTime();
+      const base = await prisma.iotTelemetry.findFirst({
+        where: { deviceId: device.id, recordedAt: { lte: new Date(latestAt - UNSTABLE_WINDOW_MS + 5 * 60 * 1000) } },
+        orderBy: { recordedAt: 'desc' },
+        select: { rawPayload: true, recordedAt: true }
+      });
+      if (!base) continue; // Máy mới lắp, chưa đủ 1 giờ dữ liệu
+      const before = Number((base.rawPayload as any)?.reconnects);
+      const now = Number((device.latestPayload as any)?.reconnects);
+      if (!Number.isFinite(before) || !Number.isFinite(now)) continue; // Firmware cũ không gửi bộ đếm
+
+      const total = now >= before ? now - before : now; // Chip khởi động lại thì bộ đếm về 0
+      const drops = Math.round(total / Math.max(1, (latestAt - base.recordedAt.getTime()) / UNSTABLE_WINDOW_MS));
+      if (drops < UNSTABLE_CLOSE_DROPS) {
+        await resolveOpenAlerts(device.id, ['UNSTABLE_CONNECTION']);
+      } else if (drops >= UNSTABLE_OPEN_DROPS && !device.isMuted) {
+        await raiseAlert(device.id, device.serialNumber, {
+          type: 'UNSTABLE_CONNECTION',
+          severity: 'WARNING',
+          message: `📶 Máy ${device.serialNumber} kết nối chập chờn: rớt khoảng ${drops} lần mỗi giờ. Nên kiểm tra Wi-Fi/Internet nơi đặt máy.`,
+        }, device.latestPayload);
+      }
+    }
+  } catch (error: any) {
+    logger.error('MQTT: Unstable connection check error', { error: error.message });
   }
 }
 
@@ -957,8 +1059,11 @@ export function startMqttService() {
     logger.warn('MQTT: Client went offline');
   });
 
-  // Start offline device checker (every 5 minutes)
-  offlineCheckInterval = setInterval(checkOfflineDevices, 5 * 60 * 1000);
+  // Start offline / unstable device checker (every 5 minutes)
+  offlineCheckInterval = setInterval(() => {
+    checkOfflineDevices();
+    checkUnstableConnections();
+  }, 5 * 60 * 1000);
 
   logger.info('MQTT: Service initialized');
 }
@@ -972,5 +1077,6 @@ export function stopMqttService() {
     clearInterval(offlineCheckInterval);
     offlineCheckInterval = null;
   }
+  [...offlineAlertTimers.keys()].forEach(cancelOfflineAlert);
   logger.info('MQTT: Service stopped');
 }
