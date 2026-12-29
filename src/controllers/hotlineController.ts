@@ -75,7 +75,8 @@ export async function searchCustomerHistory(req: Request, res: Response) {
     const isSuper = isHotlineSuperUser(user?.role);
     const hotlineScopeWhere = !isSuper && user?.id ? { createdById: user.id } : {};
     
-    if (!queryParam || queryParam.length < 2) {
+    // Từ khóa chứa '*' là tên/SĐT bị sàn TMĐT che, trùng ở nhiều khách khác nhau nên không tra được
+    if (!queryParam || queryParam.length < 2 || queryParam.includes('*')) {
       return res.json({
         query: queryParam,
         customers: [],
@@ -123,7 +124,7 @@ export async function searchCustomerHistory(req: Request, res: Response) {
         where: {
           OR: orderSearchOr
         },
-        select: { id: true, billPhoneNumber: true, customerId: true },
+        select: { id: true, billPhoneNumber: true, customer: { select: { id: true, phoneNumber: true } } },
         take: 25
       }),
       prisma.serial.findMany({
@@ -193,13 +194,15 @@ export async function searchCustomerHistory(req: Request, res: Response) {
       if (l.serialNumber) serialSet.add(l.serialNumber.trim());
     });
 
-    const matchedPhones = Array.from(phoneSet).filter(p => p.length >= 4);
+    // SĐT bị che (0****50) trùng ở nhiều khách, và hồ sơ khách mang SĐT che gộp đơn của nhiều người:
+    // không dùng cả hai làm khóa mở rộng, nếu không sẽ lẫn đơn của khách lạ.
+    const matchedPhones = Array.from(phoneSet).filter(p => p.length >= 4 && !p.includes('*'));
     const matchedSerials = Array.from(serialSet).filter(s => s.length >= 3);
     const matchedOrderIds = dbOrders.map(o => o.id);
-    const matchedCustomerIds = Array.from(new Set([
-      ...dbCustomers.map(c => c.id),
-      ...dbOrders.map(o => o.customerId).filter(Boolean) as string[]
-    ]));
+    const matchedCustomerIds = Array.from(new Set(
+      [...dbCustomers, ...dbOrders.map(o => o.customer)]
+        .flatMap(c => (c && !c.phoneNumber?.includes('*') ? [c.id] : []))
+    ));
 
     // 2. Truy vấn chi tiết cả 4 nhóm thông tin
     const [finalCustomers, finalSerials, finalOrders, finalHotlineTickets] = await Promise.all([
