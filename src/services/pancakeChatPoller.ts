@@ -57,7 +57,8 @@ interface PollerConfig {
 }
 
 const DEFAULT_PANCAKE_HANDOVER_MS = 12 * 60 * 60 * 1000;
-const NON_HUMAN_ADMIN_NAMES = new Set(['botcake', 'pos', 'system']);
+// 'public api': tin do chính bot gửi qua API
+const NON_HUMAN_ADMIN_NAMES = new Set(['botcake', 'pos', 'system', 'public api']);
 
 // Pancake trả giờ UTC không kèm "Z"
 const ts = (s: string) => Date.parse(s.endsWith('Z') ? s : `${s}Z`);
