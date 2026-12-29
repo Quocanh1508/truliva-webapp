@@ -19,6 +19,9 @@ export function vnMonthKeyOf(d: Date): number {
 const STRICT_MONTH_FROM = 2026 * 12 + 11;
 export const isStrictMonth = (key: number | null): boolean => key !== null && key >= STRICT_MONTH_FROM;
 
+// Từ 12/2026 ca được tính phí km trong ngày là ca có phí cao nhất; tháng trước giữ ca xa nhất để khớp số đã chi.
+const MAX_FEE_PICK_FROM = 2026 * 12 + 12;
+
 export function getRateType(workType: string | null | undefined): 'giaoHang' | 'baoHanh' | 'suaChua' | 'thayLoc' | 'lapDat' | 'giaoHangLapDat' | 'thaoLapLai' | 'other' {
   if (!workType) return 'baoHanh';
   const normalized = workType.toLowerCase().trim();
@@ -196,6 +199,7 @@ export async function computeFullSalariesForMonth(month: string) {
 
   // Tháng strict chỉ lọc theo cột month: khung createdAt tính theo UTC nên ca nộp 0h–7h ngày 1 lọt vào cả tháng trước
   const strict = isStrictMonth(monthKeyOf(month));
+  const pickByFee = (monthKeyOf(month) ?? 0) >= MAX_FEE_PICK_FROM;
 
   const savedRecords = await prisma.salaryRecord.findMany({
     where: { month: { in: monthVariants } }
@@ -253,7 +257,7 @@ export async function computeFullSalariesForMonth(month: string) {
     const resolved = resolveKtv(config, ktv.id);
     const stationProvince = resolved.station?.name;
 
-    // Tất cả KTV: Mỗi ngày chỉ lấy 1 ca có khoảng cách lớn nhất để tính phí khoảng cách
+    // Tất cả KTV: Mỗi ngày chỉ lấy 1 ca để tính phí khoảng cách (từ 12/2026: ca có phí cao nhất, trước đó: ca xa nhất)
     // (Phương án A - áp dụng toàn bộ KTV, không phân biệt chính thức hay ngoài trạm)
     const eligibleDistanceReportIds = new Set<string>();
     const reportsByDay = new Map<string, any[]>();
@@ -266,12 +270,12 @@ export async function computeFullSalariesForMonth(month: string) {
     }
 
     for (const [_dayKey, dayReports] of reportsByDay.entries()) {
-      let maxDist = -1;
+      let maxScore = -1;
       let maxReportId: string | null = null;
       for (const r of dayReports) {
-        const dist = r.distanceKm ?? 0;
-        if (dist > maxDist) {
-          maxDist = dist;
+        const score = pickByFee ? calculateReportCost(r, resolved, config).distanceCost : r.distanceKm ?? 0;
+        if (score > maxScore) {
+          maxScore = score;
           maxReportId = r.id;
         }
       }

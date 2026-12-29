@@ -40,7 +40,7 @@ export interface SalaryConfig {
     freeKm: number;
     freeKmTLSC: number;
   };
-  distance: { oncePerDay: boolean };              // Mỗi ngày chỉ ca xa nhất được tính phí km
+  distance: { oncePerDay: boolean };              // Mỗi ngày chỉ 1 ca được tính phí km (từ 12/2026: ca có phí cao nhất)
   overtime: { amount: number; keywords: string[] };
   commission: { deviceRate: number; filterRate: number; vatDivisor: number; installDeduction: number };
   stations: StationGroup[];

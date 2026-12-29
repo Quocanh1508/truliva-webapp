@@ -499,7 +499,7 @@ export default function SalaryConfigTab({ initialMonth, onSaved }: { initialMont
               <label className="flex items-center justify-between gap-2">Số km miễn phí ca Thay lọc / Sửa chữa (KTV không chính thức)<NumCell value={config.defaults.freeKmTLSC} onChange={v => update(c => ({ ...c, defaults: { ...c.defaults, freeKmTLSC: v ?? 0 } }))} /></label>
               <label className="flex items-center gap-2 pt-1">
                 <input type="checkbox" checked={config.distance.oncePerDay} onChange={e => update(c => ({ ...c, distance: { oncePerDay: e.target.checked } }))} />
-                Mỗi ngày chỉ tính phí km cho 1 ca xa nhất của KTV
+                Mỗi ngày chỉ tính phí km cho 1 ca có phí km cao nhất của KTV (trước 12/2026: ca xa nhất)
               </label>
             </div>
 
