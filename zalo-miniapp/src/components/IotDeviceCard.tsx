@@ -9,16 +9,22 @@ import {
   Wrench,
   Settings,
   Layers,
-  Radio,
   Smartphone,
   Info,
   Phone,
-  RefreshCw,
   FileText,
   Sparkles,
   CheckCircle2
 } from 'lucide-react';
 import { openPhone } from 'zmp-sdk/apis';
+
+const WIFI_STEPS = [
+  { title: 'Bật chế độ cài đặt trên máy', text: 'Giữ nút BOOT trên mạch IoT khoảng 3 giây rồi thả ra.' },
+  { title: 'Kết nối điện thoại vào Wi-Fi của máy', text: 'Mở Cài đặt Wi-Fi trên điện thoại, chọn mạng có tên bắt đầu bằng "Truliva_", mật khẩu 12345678. Nếu điện thoại báo mạng không có Internet, chọn vẫn giữ kết nối.' },
+  { title: 'Mở trang cấu hình', text: 'Mở trình duyệt (Safari hoặc Chrome), nhập địa chỉ 192.168.4.1.' },
+  { title: 'Nhập Wi-Fi nhà bạn', text: 'Chỉ nhập tên và mật khẩu Wi-Fi 2.4GHz rồi bấm Lưu. Không sửa Client ID và mật khẩu MQTT; nếu trang bắt nhập mật khẩu MQTT, hãy dừng lại và gọi hotline.' },
+  { title: 'Kiểm tra kết quả', text: 'Kết nối điện thoại về mạng bình thường, chờ khoảng 2 phút rồi mở lại ứng dụng: máy hiện "Trực tuyến" là xong. Màn hình máy có thể tắt một lúc khi mạch khởi động lại.' },
+];
 
 interface IotDeviceCardProps {
   serialData: any;
@@ -29,7 +35,6 @@ interface IotDeviceCardProps {
 export default function IotDeviceCard({ serialData, user, onBookMaintenance }: IotDeviceCardProps) {
   const [activeSubTab, setActiveSubTab] = useState<'device' | 'wifi'>('device');
   const [copied, setCopied] = useState(false);
-  const [showConfigModal, setShowConfigModal] = useState(false);
 
   const s = serialData;
   const iot = s?.iot;
@@ -592,60 +597,48 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
             </div>
           </div>
 
-          {/* ── QUY TRÌNH 3 BƯỚC CÀI ĐẶT LẠI WI-FI (BLE / SMART CONFIG) ── */}
+          {/* ── CÁC BƯỚC CÀI LẠI WI-FI: đúng theo firmware 1.2.0 (IOT/MQTT_OTA (1).md, mục 8) ── */}
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
             <h4 className="font-black text-xs text-slate-800 uppercase tracking-tight flex items-center space-x-1.5">
-              <Radio size={14} className="text-[#1B3A6B]" />
-              <span>3 Bước Kết Nối Lại Wi-Fi Cho Máy</span>
+              <Wifi size={14} className="text-[#1B3A6B]" />
+              <span>Kết Nối Lại Wi-Fi Cho Máy</span>
             </h4>
 
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-start space-x-2.5">
-                <div className="w-5 h-5 rounded-full bg-[#1B3A6B] text-white font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">
-                  1
-                </div>
-                <div>
-                  <strong className="text-slate-800 block">Kích hoạt chế độ ghép nối trên máy</strong>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Nhấn và giữ nút <strong>Wi-Fi / Reset</strong> trên thân máy trong <strong>5 giây</strong> cho đến khi đèn LED Wi-Fi nhấp nháy xanh nhanh.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start space-x-2.5">
-                <div className="w-5 h-5 rounded-full bg-[#1B3A6B] text-white font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">
-                  2
-                </div>
-                <div>
-                  <strong className="text-slate-800 block">Bật Bluetooth trên điện thoại</strong>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Đảm bảo điện thoại của bạn đang bật Bluetooth và đã kết nối vào mạng Wi-Fi 2.4GHz gia đình.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start space-x-2.5">
-                <div className="w-5 h-5 rounded-full bg-[#1B3A6B] text-white font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">
-                  3
-                </div>
-                <div>
-                  <strong className="text-slate-800 block">Truyền mật khẩu Wi-Fi sang máy</strong>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Nhấn nút bắt đầu bên dưới để truyền cấu hình Wi-Fi tự động sang máy lọc nước.
-                  </p>
-                </div>
-              </div>
-            </div>
+            {/* Nhiều máy có bản ghi IoT nhưng chưa gắn chip → chỉ hướng dẫn khi chip đã từng gửi dữ liệu */}
+            {hasTelemetry ? (
+              <>
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 leading-relaxed">
+                  Nút <strong>BOOT</strong> nằm trên mạch IoT gắn kèm máy. Nếu không thấy nút hoặc phải tháo vỏ máy, vui lòng không tự mở mà bấm <strong>Yêu cầu KTV</strong> bên dưới.
+                </p>
+                <ol className="space-y-2.5 text-xs">
+                  {WIFI_STEPS.map((step, i) => (
+                    <li key={step.title} className="flex items-start space-x-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#1B3A6B] text-white font-black text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                        {i + 1}
+                      </span>
+                      <div>
+                        <strong className="text-slate-800 block">{step.title}</strong>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{step.text}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Hệ thống chưa nhận được dữ liệu từ module IoT của máy này. Nếu máy có gắn module, lần kết nối đầu tiên cần kỹ thuật viên thực hiện.
+              </p>
+            )}
           </div>
 
           {/* Cụm nút hành động Wi-Fi */}
           <div className="space-y-2 pt-1">
             <button
-              onClick={() => setShowConfigModal(true)}
-              className="w-full py-3 bg-[#1B3A6B] hover:bg-[#2563EB] text-white rounded-2xl font-black text-xs flex items-center justify-center space-x-2 shadow-md active:scale-[0.99] transition-all cursor-pointer"
+              onClick={handleRequestKtv}
+              className="w-full min-h-[44px] py-3 bg-[#1B3A6B] hover:bg-[#2563EB] text-white rounded-2xl font-black text-xs flex items-center justify-center space-x-2 shadow-md active:scale-[0.99] transition-all cursor-pointer"
             >
-              <RefreshCw size={14} />
-              <span>Bắt Đầu Cài Đặt Wi-Fi Ngay</span>
+              <Wrench size={14} />
+              <span>Yêu cầu KTV</span>
             </button>
 
             <button
@@ -655,56 +648,6 @@ export default function IotDeviceCard({ serialData, user, onBookMaintenance }: I
               <Phone size={13} className="text-[#0284C7]" />
               <span>Hotline Hỗ Trợ Kỹ Thuật: 1900 63 84 63</span>
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL HƯỚNG DẪN KẾT NỐI WI-FI CHI TIẾT ── */}
-      {showConfigModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white w-full max-w-sm rounded-[2rem] shadow-2xl p-5 space-y-4 animate-scale-up border border-sky-100">
-            <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#0284C7] flex items-center justify-center mx-auto border border-sky-100">
-              <Wifi size={24} />
-            </div>
-
-            <div className="text-center space-y-1">
-              <h3 className="font-extrabold text-base text-slate-900">Cấu Hình Wi-Fi Máy Lọc Nước</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Hệ thống đang chuẩn bị kết nối với máy lọc <strong>{modelTitle}</strong> qua sóng Bluetooth BLE tầm gần.
-              </p>
-            </div>
-
-            <div className="bg-slate-50 p-3 rounded-2xl text-xs text-slate-600 space-y-1.5 border border-slate-100">
-              <p className="flex items-center text-slate-700 font-bold">
-                <Check size={14} className="text-emerald-600 mr-1.5" />
-                Vui lòng đứng cách máy dưới 3 mét
-              </p>
-              <p className="flex items-center text-slate-700 font-bold">
-                <Check size={14} className="text-emerald-600 mr-1.5" />
-                Đảm bảo đèn Wi-Fi trên máy đang nháy xanh
-              </p>
-              <p className="flex items-center text-slate-700 font-bold">
-                <Check size={14} className="text-emerald-600 mr-1.5" />
-                Chuẩn bị sẵn mật khẩu Wi-Fi 2.4GHz
-              </p>
-            </div>
-
-            <div className="space-y-2 pt-1">
-              <button
-                onClick={handleCallHotline}
-                className="w-full py-3 bg-[#1B3A6B] text-white rounded-xl font-bold text-xs flex items-center justify-center space-x-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
-              >
-                <Phone size={14} />
-                <span>Gặp Kỹ Thuật Viên Hướng Dẫn (1900 63 84 63)</span>
-              </button>
-
-              <button
-                onClick={() => setShowConfigModal(false)}
-                className="w-full py-2.5 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
           </div>
         </div>
       )}
