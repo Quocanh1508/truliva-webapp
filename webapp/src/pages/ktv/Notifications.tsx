@@ -3,6 +3,7 @@ import { getNotifications, markNotificationRead, markAllNotificationsRead, appro
 import { Bell, Check, Clock, Eye, X } from 'lucide-react';
 import PullToRefresh from '../../components/PullToRefresh';
 import NoelCard from '../../components/NoelCard';
+import { formatOrderId } from '../../utils/text';
 
 export default function Notifications() {
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -373,7 +374,7 @@ export default function Notifications() {
             <div className="bg-white rounded-2xl w-full max-w-xl max-h-[85vh] shadow-2xl flex flex-col">
               <div className="flex justify-between items-center px-6 py-4 border-b border-gray-100 bg-[#1B3A6B] text-white rounded-t-2xl">
                 <h3 className="font-bold text-lg">
-                  Chi tiết báo cáo {selectedReport.order?.pancakeOrderId ? `#${selectedReport.order.pancakeOrderId}` : selectedReport.id.substring(0, 8)}
+                  Chi tiết báo cáo {selectedReport.order?.pancakeOrderId != null ? formatOrderId(selectedReport.order.pancakeOrderId) : selectedReport.id.substring(0, 8)}
                 </h3>
                 <button onClick={() => setSelectedReport(null)} className="text-white/80 hover:text-white transition-colors">
                   <X size={20} />

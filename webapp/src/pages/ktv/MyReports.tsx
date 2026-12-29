@@ -23,6 +23,7 @@ import {
   X
 } from 'lucide-react';
 import PullToRefresh from '../../components/PullToRefresh';
+import { formatOrderId } from '../../utils/text';
 
 const getFirstDayOfMonth = () => {
   const now = new Date();
@@ -31,6 +32,26 @@ const getFirstDayOfMonth = () => {
 
 const getTodayStr = () => {
   return new Date().toISOString().slice(0, 10);
+};
+
+/**
+ * Tính mốc đầu tháng trước (00:00:00 giờ Việt Nam +07:00) và nhãn hiển thị 2 tháng (tháng trước – tháng hiện tại).
+ */
+const getTwoMonthHistoryWindow = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date());
+  const year = Number(parts.find(p => p.type === 'year')?.value || new Date().getFullYear());
+  const month = Number(parts.find(p => p.type === 'month')?.value || (new Date().getMonth() + 1));
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    startDateIso: `${prevYear}-${pad(prevMonth)}-01T00:00:00+07:00`,
+    label: `${pad(prevMonth)}/${prevYear} – ${pad(month)}/${year}`,
+  };
 };
 
 export default function MyReports() {
@@ -185,9 +206,33 @@ export default function MyReports() {
 
   const loadReports = async () => {
     try {
-      // Sắp xếp theo mới nhất (createdAt desc)
-      const data = await fetchApi('/reports?limit=50');
-      setReports(data.reports);
+      const { startDateIso } = getTwoMonthHistoryWindow();
+      const buildParams = (pageNum: number) =>
+        new URLSearchParams({
+          limit: '100',
+          page: String(pageNum),
+          startDate: startDateIso,
+        }).toString();
+
+      // Trang 1 (mới nhất trước) + tự động gộp thêm các trang kế tiếp nếu KTV có > 100 báo cáo trong 2 tháng
+      const firstPage = await fetchApi(`/reports?${buildParams(1)}`);
+      let allReports = Array.isArray(firstPage?.reports) ? firstPage.reports : [];
+      const totalPages = Math.min(Number(firstPage?.pagination?.totalPages || 1), 10);
+
+      if (totalPages > 1) {
+        const restPages = await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, i) =>
+            fetchApi(`/reports?${buildParams(i + 2)}`)
+          )
+        );
+        for (const pageData of restPages) {
+          if (Array.isArray(pageData?.reports)) {
+            allReports = allReports.concat(pageData.reports);
+          }
+        }
+      }
+
+      setReports(allReports);
     } catch (e) {
       console.error(e);
     } finally {
@@ -370,10 +415,14 @@ export default function MyReports() {
       {activeTab === 'list' && (
         reports.length === 0 ? (
           <div className="card text-center py-10 text-gray-500">
-            Chưa có báo cáo nào được tạo.
+            Chưa có báo cáo nào trong 2 tháng ({getTwoMonthHistoryWindow().label}).
           </div>
         ) : (
           <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between text-xs text-gray-500 px-1">
+              <span>Lịch sử tháng {getTwoMonthHistoryWindow().label}</span>
+              <span className="font-semibold text-[#1B3A6B]">{reports.length} báo cáo</span>
+            </div>
             {reports.map((r) => {
               const isExpanded = !!expandedReports[r.id];
               const fullAddress = [r.address, r.province].filter(Boolean).join(', ') || 'N/A';
@@ -387,7 +436,7 @@ export default function MyReports() {
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center flex-wrap gap-2">
                         <span className="text-[11px] text-blue-600 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded font-bold">
-                          {r.order?.pancakeOrderId ? `#${r.order.pancakeOrderId}` : 'Đơn lẻ'}
+                          {r.order?.pancakeOrderId != null ? formatOrderId(r.order.pancakeOrderId) : 'Đơn lẻ'}
                         </span>
                         {r.workType && (
                           <span className={`text-[11px] border px-2 py-0.5 rounded font-semibold ${getWorkTypeColor(r.workType)}`}>

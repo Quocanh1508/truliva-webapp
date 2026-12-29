@@ -13,6 +13,7 @@ import CategoryTreeSelect from '../../components/CategoryTreeSelect';
 
 import { getImageSlots, WARRANTY_SERVICE_GROUPS, REPAIR_SERVICE_GROUPS, WORK_TYPE_SERVICES } from '../../utils/workTypes';
 import { normalizeProvince } from '../../utils/provinces';
+import { formatOrderId } from '../../utils/text';
 
 // ── Nguồn nước options ──
 const WATER_SOURCES = [
@@ -1054,7 +1055,7 @@ export default function ReportForm() {
                   const addr = o.shippingAddress?.province_name || o.customer?.provinceName || '';
                   return (
                     <option key={o.id} value={o.id}>
-                      Đơn #{o.pancakeOrderId} - {name} {addr ? `(${addr})` : ''}
+                      Đơn {formatOrderId(o.pancakeOrderId)} - {name} {addr ? `(${addr})` : ''}
                     </option>
                   );
                 })}

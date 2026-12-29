@@ -16,6 +16,7 @@ import {
   LineChart, Line, PieChart, Pie, Cell
 } from 'recharts';
 import DateRangePicker from '../../components/DateRangePicker';
+import { formatOrderId } from '../../utils/text';
 
 function formatLocalDate(d: Date): string {
   const year = d.getFullYear();
@@ -1171,7 +1172,7 @@ export default function Dashboard() {
                         {filteredLateOrders.map((o: any, index: number) => (
                           <tr key={o.id || index} className="hover:bg-rose-50/30 transition-colors">
                             <td className="px-5 py-3.5 font-bold text-blue-700">
-                              {o.pancakeOrderId != null ? `#${Math.abs(o.pancakeOrderId)}` : '-'}
+                              {o.pancakeOrderId != null ? formatOrderId(o.pancakeOrderId) : '-'}
                             </td>
                             <td className="px-5 py-3.5 font-medium text-gray-900">{o.customerName}</td>
                             <td className="px-5 py-3.5 text-gray-500">{o.customerPhone || '-'}</td>
@@ -1807,7 +1808,7 @@ export default function Dashboard() {
                         {qualityData.cases.map((c: any, index: number) => (
                           <tr key={index} className="hover:bg-gray-50 transition-colors">
                             <td className="px-5 py-3.5 font-bold text-blue-700">
-                              {c.pancakeOrderId ? `#${c.pancakeOrderId}` : 'Khác'}
+                              {c.pancakeOrderId != null ? formatOrderId(c.pancakeOrderId) : 'Khác'}
                             </td>
                             <td className="px-5 py-3.5 text-gray-900 font-medium">{c.ktvName}</td>
                             <td className="px-5 py-3.5 text-gray-700 font-mono">{c.serialNumber}</td>
