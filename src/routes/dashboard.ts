@@ -1064,75 +1064,165 @@ router.get('/product-quality', async (req: Request, res: Response): Promise<void
       })
       .sort((a, b) => a.month.localeCompare(b.month));
 
-    // 5. Phân tích vòng đời máy (Lắp đặt -> Bảo hành/Sửa chữa)
-    const lifecycleList: any[] = [];
-    let totalLifecycleDays = 0;
+    // 5. Phân tích vòng đời máy (Lắp đặt / Kích hoạt -> Ca Bảo hành/Sửa chữa kỹ thuật đầu tiên theo từng máy)
+    const isValidRealSerial = (sn?: string | null): boolean => {
+      if (!sn) return false;
+      const s = sn.trim();
+      if (s.length < 6) return false;
+      const lower = s.toLowerCase();
+      if (lower === 'không rõ' || lower === 'khong ro' || lower === 'chưa gán' || lower === 'chua gan') return false;
+      if (/^x+$/i.test(s) || /^0+$/.test(s)) return false;
+      return true;
+    };
 
-    for (const r of issueReports) {
-      let installDate: Date | null = null;
+    // Loại các ca chỉ khảo sát / thay lõi khỏi thống kê "máy hỏng", và gom theo Serial thật (lấy lần hỏng sớm nhất)
+    const chronologicalIssues = [...issueReports].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    const firstIssueBySerial = new Map<string, (typeof issueReports)[number]>();
+    let invalidOrMissingSerialReports = 0;
+    let duplicateMachineReports = 0;
+    let surveyFilterExcluded = 0;
 
-      // 1. Tìm ca lắp đặt theo serialNumber
-      if (r.serialNumber && r.serialNumber !== 'Không rõ') {
-        const installRep = await prisma.serviceReport.findFirst({
-          where: {
-            ...validReportFilter,
-            serialNumber: r.serialNumber,
-            workType: { in: ['Lắp đặt', 'Giao hàng và Lắp đặt'] }
-          },
-          orderBy: { createdAt: 'asc' }
-        });
-        if (installRep) {
-          installDate = installRep.createdAt;
-        }
+    for (const r of chronologicalIssues) {
+      const issueGroup = categorizeIssue(r.issueType || '');
+      if (issueGroup === 'Khảo sát & Thay lọc') {
+        surveyFilterExcluded++;
+        continue;
       }
+      const rawSn = (r.serialNumber || '').trim();
+      if (!isValidRealSerial(rawSn)) {
+        invalidOrMissingSerialReports++;
+        continue;
+      }
+      const snKey = rawSn.toUpperCase();
+      if (firstIssueBySerial.has(snKey)) {
+        duplicateMachineReports++;
+        continue;
+      }
+      firstIssueBySerial.set(snKey, r);
+    }
 
-      // 2. Tìm ca lắp đặt theo đơn hàng / khách hàng
-      if (!installDate && r.orderId) {
-        const order = await prisma.order.findUnique({
-          where: { id: r.orderId },
-          select: { pancakeCreatedAt: true, createdAt: true, customerId: true }
-        });
+    const serialVariants = Array.from(
+      new Set(
+        Array.from(firstIssueBySerial.values()).flatMap(r => {
+          const s = (r.serialNumber || '').trim();
+          return [s, s.toUpperCase()];
+        })
+      )
+    );
 
-        if (order) {
-          if (order.customerId) {
-            const customerInstall = await prisma.serviceReport.findFirst({
+    // Batch tra cứu ngày lắp đặt / kích hoạt thật từ 3 nguồn chuẩn (tránh hoàn toàn N+1 query và không bịa ngày từ đơn bảo hành)
+    const [matchedInstallReports, matchedLegacyInstalls, matchedActivatedSerials] =
+      serialVariants.length > 0
+        ? await Promise.all([
+            prisma.serviceReport.findMany({
               where: {
                 ...validReportFilter,
-                order: { customerId: order.customerId },
+                serialNumber: { in: serialVariants },
                 workType: { in: ['Lắp đặt', 'Giao hàng và Lắp đặt'] }
               },
+              select: { serialNumber: true, createdAt: true },
               orderBy: { createdAt: 'asc' }
-            });
-            if (customerInstall) {
-              installDate = customerInstall.createdAt;
-            }
-          }
-          if (!installDate) {
-            installDate = order.pancakeCreatedAt || order.createdAt;
-          }
-        }
+            }),
+            prisma.legacyServiceHistory.findMany({
+              where: {
+                serialNumber: { in: serialVariants },
+                workType: { contains: 'lắp đặt', mode: 'insensitive' }
+              },
+              select: { serialNumber: true, completedAt: true, requestedAt: true, createdAt: true }
+            }),
+            prisma.serial.findMany({
+              where: {
+                serialNumber: { in: serialVariants },
+                activationDate: { not: null }
+              },
+              select: { serialNumber: true, activationDate: true }
+            })
+          ])
+        : [[], [], []];
+
+    const reportInstallDateMap = new Map<string, Date>();
+    for (const ir of matchedInstallReports) {
+      if (!ir.serialNumber) continue;
+      const k = ir.serialNumber.trim().toUpperCase();
+      const prev = reportInstallDateMap.get(k);
+      if (!prev || ir.createdAt.getTime() < prev.getTime()) {
+        reportInstallDateMap.set(k, ir.createdAt);
+      }
+    }
+
+    const legacyInstallDateMap = new Map<string, Date>();
+    for (const lr of matchedLegacyInstalls) {
+      if (!lr.serialNumber) continue;
+      const d = lr.completedAt || lr.requestedAt || lr.createdAt;
+      if (!d) continue;
+      const k = lr.serialNumber.trim().toUpperCase();
+      const prev = legacyInstallDateMap.get(k);
+      if (!prev || d.getTime() < prev.getTime()) {
+        legacyInstallDateMap.set(k, d);
+      }
+    }
+
+    const activationDateMap = new Map<string, Date>();
+    for (const sr of matchedActivatedSerials) {
+      if (!sr.serialNumber || !sr.activationDate) continue;
+      const k = sr.serialNumber.trim().toUpperCase();
+      const prev = activationDateMap.get(k);
+      if (!prev || sr.activationDate.getTime() < prev.getTime()) {
+        activationDateMap.set(k, sr.activationDate);
+      }
+    }
+
+    const lifecycleList: any[] = [];
+    let totalLifecycleDays = 0;
+    let unmatchedSerialInstallCount = 0;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    for (const [snKey, r] of firstIssueBySerial.entries()) {
+      const issueTs = r.createdAt.getTime();
+      const repInst = reportInstallDateMap.get(snKey);
+      const legInst = legacyInstallDateMap.get(snKey);
+      const actDate = activationDateMap.get(snKey);
+
+      // Ưu tiên ngày lắp đặt vật lý (ServiceReport mới hoặc Lịch sử cũ 162k ca), sau đó tới ngày kích hoạt bảo hành Serial; bắt buộc <= thời điểm báo hỏng
+      const physicalCandidates: { date: Date; source: 'REPORT' | 'LEGACY' }[] = [];
+      if (repInst && repInst.getTime() <= issueTs) physicalCandidates.push({ date: repInst, source: 'REPORT' });
+      if (legInst && legInst.getTime() <= issueTs) physicalCandidates.push({ date: legInst, source: 'LEGACY' });
+
+      let installDate: Date | null = null;
+      let installSource: 'REPORT' | 'LEGACY' | 'ACTIVATION' | null = null;
+
+      if (physicalCandidates.length > 0) {
+        physicalCandidates.sort((a, b) => a.date.getTime() - b.date.getTime());
+        installDate = physicalCandidates[0].date;
+        installSource = physicalCandidates[0].source;
+      } else if (actDate && actDate.getTime() <= issueTs) {
+        installDate = actDate;
+        installSource = 'ACTIVATION';
       }
 
-      if (installDate) {
-        const diffMs = r.createdAt.getTime() - installDate.getTime();
-        const diffDays = Math.max(0, Math.floor(diffMs / (24 * 60 * 60 * 1000)));
-
-        totalLifecycleDays += diffDays;
-
-        lifecycleList.push({
-          serialNumber: r.serialNumber || 'Chưa gán',
-          products: r.products || [],
-          installDate,
-          firstIssueDate: r.createdAt,
-          daysToFailure: diffDays,
-          issueType: categorizeIssue(r.issueType || ''),
-          ktvName: r.ktvUser?.fullName || 'Không rõ'
-        });
+      if (!installDate) {
+        unmatchedSerialInstallCount++;
+        continue;
       }
+
+      const diffDays = Math.floor((issueTs - installDate.getTime()) / DAY_MS);
+      totalLifecycleDays += diffDays;
+
+      lifecycleList.push({
+        serialNumber: (r.serialNumber || '').trim(),
+        products: r.products || [],
+        installDate,
+        installSource,
+        firstIssueDate: r.createdAt,
+        daysToFailure: diffDays,
+        issueType: categorizeIssue(r.issueType || ''),
+        ktvName: r.ktvUser?.fullName || 'Không rõ'
+      });
     }
 
     const lifecycleCount = lifecycleList.length;
     const avgDaysToFailure = lifecycleCount > 0 ? Math.round(totalLifecycleDays / lifecycleCount) : 0;
+    const unlinkedIssueReports = invalidOrMissingSerialReports + unmatchedSerialInstallCount;
 
     // Phân chia khoảng thời gian hỏng hóc
     const durationRanges = {
@@ -1155,7 +1245,10 @@ router.get('/product-quality', async (req: Request, res: Response): Promise<void
         totalIssues: issueReports.length,
         totalInstalls: installReports.length,
         machinesWithIssues: lifecycleCount,
-        avgDaysToFailure
+        avgDaysToFailure,
+        unlinkedIssueReports,
+        duplicateMachineReports,
+        surveyFilterExcluded
       },
       cases,
       productIssues,

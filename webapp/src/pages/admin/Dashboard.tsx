@@ -39,6 +39,22 @@ function formatDateVN(dateStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
+/** Làm tròn phần trăm nguyên sao cho tổng luôn bằng đúng 100% (Largest Remainder Method). */
+function computeExactPercentages(values: number[]): number[] {
+  const total = values.reduce((s, v) => s + (Number(v) || 0), 0);
+  if (total <= 0) return values.map(() => 0);
+  const exact = values.map(v => ((Number(v) || 0) / total) * 100);
+  const floors = exact.map(v => Math.floor(v));
+  let remainder = 100 - floors.reduce((s, v) => s + v, 0);
+  const order = exact
+    .map((v, idx) => ({ idx, frac: v - floors[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < order.length && remainder > 0; i++, remainder--) {
+    floors[order[i].idx] += 1;
+  }
+  return floors;
+}
+
 const getGroupedStats = (dailyStats: any[], mode: 'day' | 'week' | 'month') => {
   if (!dailyStats || dailyStats.length === 0) return [];
 
@@ -1720,12 +1736,17 @@ export default function Dashboard() {
                 </div>
 
                 {/* 4. Phân bổ thời gian hỏng sau lắp */}
-                <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col h-[400px]">
-                  <h3 className="font-bold text-sm text-gray-800 border-b pb-3 mb-4">Khoảng thời gian hỏng sau khi lắp</h3>
+                <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col min-h-[400px]">
+                  <div className="border-b pb-3 mb-4">
+                    <h3 className="font-bold text-sm text-gray-800">Khoảng thời gian hỏng sau khi lắp</h3>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      Đo trên {qualityData.summary.machinesWithIssues} máy xác định được ngày lắp/kích hoạt
+                    </p>
+                  </div>
                   <div className="flex-1 flex flex-col justify-center items-center relative">
-                    <div className="w-full h-[200px]">
+                    <div className="w-full h-[185px]">
                       {qualityData.lifecycleList.length === 0 ? (
-                        <div className="h-full flex items-center justify-center text-gray-400 text-sm">Chưa ghi nhận ca lỗi liên kết lắp đặt</div>
+                        <div className="h-full flex items-center justify-center text-gray-400 text-sm">Chưa ghi nhận máy lỗi liên kết được ngày lắp đặt</div>
                       ) : (
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
@@ -1733,8 +1754,8 @@ export default function Dashboard() {
                               data={qualityData.durationDist}
                               cx="50%"
                               cy="50%"
-                              innerRadius={55}
-                              outerRadius={75}
+                              innerRadius={52}
+                              outerRadius={72}
                               paddingAngle={3}
                               dataKey="value"
                               nameKey="name"
@@ -1744,32 +1765,44 @@ export default function Dashboard() {
                                 return <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />;
                               })}
                             </Pie>
-                            <RechartsTooltip formatter={(value, name) => [`${value} ca`, name]} />
+                            <RechartsTooltip formatter={(value, name) => [`${value} máy`, name]} />
                           </PieChart>
                         </ResponsiveContainer>
                       )}
                     </div>
 
                     {/* Bảng chú thích */}
-                    <div className="w-full mt-4 space-y-1.5 text-xs text-gray-600 px-2">
-                      {qualityData.durationDist.map((entry: any, index: number) => {
-                        const colors = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981'];
-                        const total = qualityData.summary.machinesWithIssues || 1;
-                        const pct = Math.round((entry.value / total) * 100);
-                        return (
-                          <div key={index} className="flex justify-between items-center border-b border-gray-50 pb-1">
-                            <div className="flex items-center space-x-2">
-                              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors[index % colors.length] }}></span>
-                              <span className="font-medium text-gray-700">{entry.name}</span>
+                    {(() => {
+                      const colors = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981'];
+                      const pcts = computeExactPercentages(
+                        (qualityData.durationDist || []).map((e: any) => Number(e.value) || 0)
+                      );
+                      const unlinked = Number(qualityData.summary.unlinkedIssueReports || 0);
+                      const dup = Number(qualityData.summary.duplicateMachineReports || 0);
+                      return (
+                        <div className="w-full mt-3 space-y-1.5 text-xs text-gray-600 px-2">
+                          {qualityData.durationDist.map((entry: any, index: number) => (
+                            <div key={index} className="flex justify-between items-center border-b border-gray-50 pb-1">
+                              <div className="flex items-center space-x-2">
+                                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors[index % colors.length] }}></span>
+                                <span className="font-medium text-gray-700">{entry.name}</span>
+                              </div>
+                              <div className="text-right space-x-2">
+                                <span className="font-bold text-gray-800">{entry.value} máy</span>
+                                <span className="text-gray-400">({pcts[index] ?? 0}%)</span>
+                              </div>
                             </div>
-                            <div className="text-right space-x-2">
-                              <span className="font-bold text-gray-800">{entry.value} ca</span>
-                              <span className="text-gray-400">({pct}%)</span>
+                          ))}
+                          {(unlinked > 0 || dup > 0) && (
+                            <div className="pt-1 text-[10.5px] text-gray-400 leading-snug">
+                              * Không tính {unlinked > 0 ? `${unlinked} ca chưa rõ serial/ngày lắp` : ''}
+                              {unlinked > 0 && dup > 0 ? ' và ' : ''}
+                              {dup > 0 ? `${dup} ca bảo hành lặp lại cùng máy` : ''}.
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
