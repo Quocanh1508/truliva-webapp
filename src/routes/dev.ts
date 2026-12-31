@@ -5,7 +5,7 @@ import admin from 'firebase-admin';
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
-import { requireAuth, requireDev, authenticate, authorize, blockInProduction } from '../middleware/authSession';
+import { requireAuth, requireDev, authenticate } from '../middleware/authSession';
 import pancakeCircuitBreaker from '../services/pancakeCircuitBreaker';
 
 const router = Router();
@@ -130,58 +130,6 @@ router.get('/system-health', requireAuth, requireDev, async (req: Request, res: 
   } catch (error: any) {
     logger.error('Dev health check failed', { error: error.message });
     res.status(500).json({ error: 'Lỗi hệ thống khi kiểm tra sức khỏe thiết bị' });
-  }
-});
-
-router.get(['/check-nga', '/active-users'], blockInProduction, authenticate, authorize('ADMIN'), async (req: Request, res: Response) => {
-  try {
-    const user = await prisma.user.findFirst({
-      where: { fullName: { contains: 'Phạm Thị Nga' } }
-    });
-    if (!user) {
-      res.json({ error: 'Nga not found' });
-      return;
-    }
-
-    const creatorName = user.pancakeAccountName || '';
-    
-    const createdManualLogs = await prisma.auditLog.findMany({
-      where: {
-        entityType: 'Order',
-        action: 'created_manual',
-        userId: user.id
-      },
-      select: { entityId: true }
-    });
-    const createdManualOrderIds = createdManualLogs.map(log => log.entityId);
-
-    const specificOrders = await prisma.order.findMany({
-      where: { pancakeOrderId: { in: [-38, -37, -36, -30, -29, -45] } },
-      select: {
-        id: true,
-        pancakeOrderId: true,
-        billFullName: true,
-        adminStatus: true,
-        rawData: true,
-        serviceReports: {
-          select: { id: true, customerName: true, approvalStatus: true }
-        }
-      }
-    });
-
-    res.json({
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        role: user.role,
-        group: user.group,
-        pancakeAccountName: user.pancakeAccountName
-      },
-      createdManualOrderIds,
-      specificOrders
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
   }
 });
 
