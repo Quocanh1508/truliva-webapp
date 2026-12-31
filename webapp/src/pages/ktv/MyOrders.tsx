@@ -27,6 +27,7 @@ export default function MyOrders() {
   const prevSearchParamRef = useRef(searchParam);
   const autoOpenedIdRef = useRef<string | null>(null);
   const [search, setSearch] = useState(() => searchParam);
+  const [debouncedSearch, setDebouncedSearch] = useState(() => searchParam);
   const [sortBy, setSortBy] = useState('appointmentTime');
   const [sortOrder, setSortOrder] = useState('desc');
   
@@ -150,16 +151,23 @@ export default function MyOrders() {
   };
 
   useEffect(() => {
-    fetchOrdersData();
-  }, [page, sortBy, sortOrder]);
+    const t = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  useEffect(() => {
+    fetchOrdersData(false, debouncedSearch);
+  }, [page, sortBy, sortOrder, debouncedSearch]);
 
   // Tự động tìm kiếm và cập nhật khi KTV nhấn vào thông báo đẩy (URL chứa ?search=...)
   useEffect(() => {
     if (searchParam !== prevSearchParamRef.current) {
       prevSearchParamRef.current = searchParam;
       setSearch(searchParam);
+      setDebouncedSearch(searchParam);
       setPage(1);
-      fetchOrdersData(false, searchParam);
     }
   }, [searchParam]);
 
@@ -274,14 +282,18 @@ export default function MyOrders() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
-    fetchOrdersData();
+    if (debouncedSearch === search) {
+      fetchOrdersData(false, search);
+    } else {
+      setDebouncedSearch(search);
+    }
   };
 
   const handleClearSearch = () => {
     setSearch('');
+    setDebouncedSearch('');
     setPage(1);
     prevSearchParamRef.current = '';
-    fetchOrdersData(false, '');
     if (location.search) {
       navigate('/ktv/my-orders', { replace: true });
     }
@@ -479,28 +491,31 @@ export default function MyOrders() {
   };
 
   return (
-    <div className="flex flex-col bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden h-[calc(100vh-80px)] font-sans">
+    <div className="flex flex-col bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden lg:h-[calc(100vh-48px)] font-sans">
       
-      <div className="px-4 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
-        <h2 className="text-lg font-bold text-gray-800">Dịch vụ được giao</h2>
+      <div className="px-4 py-3.5 border-b border-gray-100 bg-slate-50/80 flex justify-between items-center">
+        <h2 className="text-lg font-bold text-[#1B3A6B]">Dịch vụ được giao</h2>
       </div>
 
-      {/* Toolbar */}
-      <div className="flex justify-between items-center px-4 py-3 bg-white border-b border-gray-200">
-        <form onSubmit={handleSearch} className="relative w-full max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+      {/* Toolbar: Xếp 2 hàng trên mobile để ô tìm kiếm rộng 100%, không bị 2 ô select ép hẹp hay tràn mép phải */}
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2.5 px-3.5 sm:px-4 py-3 bg-white border-b border-gray-100">
+        <form onSubmit={handleSearch} className="relative w-full sm:flex-1 sm:max-w-sm">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
           <input
             type="text"
             placeholder="Tìm theo mã đơn, khách hàng, SĐT..."
-            className="w-full pl-9 pr-8 py-2 text-[13px] border border-gray-300 rounded-md focus:ring-1 focus:ring-blue-500 focus:border-blue-500 transition-shadow outline-none"
+            className="w-full min-h-[40px] pl-9 pr-8 py-2 text-[13px] border border-gray-200 rounded-xl bg-slate-50/70 focus:bg-white text-gray-800 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all outline-none"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
           />
           {search && (
             <button
               type="button"
               onClick={handleClearSearch}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100"
               title="Xóa tìm kiếm"
             >
               <X size={14} />
@@ -508,9 +523,9 @@ export default function MyOrders() {
           )}
         </form>
 
-        <div className="flex items-center space-x-3">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
           <select
-            className="px-3 py-2 text-[13px] border border-gray-300 rounded-md bg-white text-gray-700 cursor-pointer focus:ring-1 focus:ring-blue-500 outline-none"
+            className="w-full sm:w-auto min-h-[38px] px-3 py-2 text-[13px] font-medium border border-gray-200 rounded-xl bg-white text-gray-700 cursor-pointer focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none"
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
           >
@@ -518,7 +533,7 @@ export default function MyOrders() {
             <option value="createdAt">Tạo mới</option>
           </select>
           <select
-            className="px-3 py-2 text-[13px] border border-gray-300 rounded-md bg-white text-gray-700 cursor-pointer focus:ring-1 focus:ring-blue-500 outline-none"
+            className="w-full sm:w-auto min-h-[38px] px-3 py-2 text-[13px] font-medium border border-gray-200 rounded-xl bg-white text-gray-700 cursor-pointer focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none"
             value={sortOrder}
             onChange={(e) => { setSortOrder(e.target.value); setPage(1); }}
           >
@@ -529,7 +544,7 @@ export default function MyOrders() {
       </div>
 
       {/* Table Area */}
-      <div className="flex-1 overflow-auto bg-white">
+      <div className="flex-1 lg:overflow-auto bg-white">
         <PullToRefresh onRefresh={() => fetchOrdersData(true)}>
           {loading ? (
             <div className="flex justify-center py-12">
@@ -540,10 +555,10 @@ export default function MyOrders() {
           ) : orders.length === 0 ? (
             <div className="text-center py-12 text-gray-400">Bạn chưa được giao dịch vụ nào</div>
           ) : (
-            <div className="flex flex-col p-4 space-y-4">
+            <div className="flex flex-col p-3.5 sm:p-4 space-y-3.5">
               {/* Banner trạng thái offline */}
               {error && (
-                <div className="p-3 bg-amber-500 text-white rounded-xl flex items-center justify-between shadow-xs mb-1">
+                <div className="p-3 bg-amber-500 text-white rounded-xl flex items-center justify-between shadow-sm mb-1">
                   <div className="flex items-center space-x-2">
                     <span className="text-base">⚠️</span>
                     <span className="text-xs font-semibold">{error}</span>
@@ -556,7 +571,7 @@ export default function MyOrders() {
                 const alert = getWeatherAlert();
                 if (!alert) return null;
                 return (
-                  <div className={`p-3 border rounded-xl flex items-start space-x-2.5 shadow-2xs ${alert.bg} ${alert.text}`}>
+                  <div className={`p-3 border rounded-xl flex items-start space-x-2.5 shadow-sm ${alert.bg} ${alert.text}`}>
                     <span className="text-xl shrink-0">{alert.icon}</span>
                     <div className="flex-1 text-[12px] font-semibold leading-relaxed">
                       {alert.message}
@@ -565,13 +580,13 @@ export default function MyOrders() {
                 );
               })()}
 
-              {/* Banner thống kê đơn hàng + Nút mở rộng/thu gọn tất cả */}
-              <div className="p-3 bg-blue-50/80 border border-blue-100 rounded-xl flex items-center justify-between shadow-xs">
-                <div className="flex items-center space-x-2.5">
-                  <div className="p-2 bg-blue-600 text-white rounded-lg">
+              {/* Banner thống kê đơn hàng */}
+              <div className="p-3 bg-blue-50/80 border border-blue-100 rounded-xl flex items-center justify-between gap-2 shadow-sm">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <div className="p-2 bg-blue-600 text-white rounded-lg shrink-0">
                     <Clock size={16} />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-[13px] font-bold text-blue-900">
                       {search ? 'Kết quả tìm kiếm' : 'Dịch vụ cần thực hiện'}
                     </h3>
@@ -580,7 +595,7 @@ export default function MyOrders() {
                     </p>
                   </div>
                 </div>
-                <div className="bg-white/80 px-2.5 py-1 rounded-lg border border-blue-100 text-center shadow-xs">
+                <div className="bg-white/90 px-2.5 py-1 rounded-lg border border-blue-100 text-center shadow-sm shrink-0">
                   <span className="text-base font-black text-blue-600 block leading-tight">{totalOrders}</span>
                   <span className="text-[8.5px] font-bold text-blue-500 uppercase tracking-wider block">đơn</span>
                 </div>
@@ -598,7 +613,7 @@ export default function MyOrders() {
                   <div 
                     key={order.id} 
                     onClick={() => openOrderDetail(order)}
-                    className="border border-blue-200/70 rounded-2xl shadow-xs bg-white flex flex-col overflow-hidden hover:shadow-md transition-all duration-200 cursor-pointer active:scale-[0.99]"
+                    className="border border-blue-200/70 rounded-2xl shadow-sm bg-white flex flex-col overflow-hidden hover:shadow-md transition-all duration-200 cursor-pointer active:scale-[0.99]"
                   >
                     {/* Header Ticket: Mã đơn + Loại CV + Gọi nhanh + Báo cáo nhanh (Bỏ status đơn) */}
                     <div className="p-3 pb-2.5 flex items-center justify-between border-b border-gray-100 bg-gradient-to-r from-blue-50/50 to-white">

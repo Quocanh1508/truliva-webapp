@@ -388,6 +388,8 @@ export async function buildReportFilter(query: any, user: any): Promise<any> {
       { address: { contains: s, mode: 'insensitive' } },
       { province: { contains: s, mode: 'insensitive' } },
       { serialNumber: { contains: s, mode: 'insensitive' } },
+      { serviceType: { contains: s, mode: 'insensitive' } },
+      { workType: { contains: s, mode: 'insensitive' } },
       { notes: { contains: s, mode: 'insensitive' } },
       { ktvUser: { fullName: { contains: s, mode: 'insensitive' } } },
       { order: { note: { contains: s, mode: 'insensitive' } } },
@@ -409,6 +411,10 @@ export async function buildReportFilter(query: any, user: any): Promise<any> {
 
     if (numSearch !== null) {
       searchConditions.push({ order: { pancakeOrderId: numSearch } });
+      // Số trần (VD: "1188") khớp được cả đơn Pancake (#1188) lẫn đơn tạo tay (M1188 -> -1188)
+      if (numSearch > 0 && /^\d+$/.test(s)) {
+        searchConditions.push({ order: { pancakeOrderId: -numSearch } });
+      }
     }
 
     where.AND = where.AND || [];

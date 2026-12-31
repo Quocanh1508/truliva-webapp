@@ -206,12 +206,13 @@ function PushNotificationManager({ children }: { children: React.ReactNode }) {
       });
 
       if (user.role === 'KTV') {
+        const dismissedInSession = sessionStorage.getItem('hide_push_prompt_session') === '1';
         if (isIOS && !isStandalone) {
           // iPhone/iPad nhưng đang mở bằng tab Safari thường (chưa Add to Home Screen)
-          setBannerType('INSTALL_GUIDE');
+          if (!dismissedInSession) setBannerType('INSTALL_GUIDE');
         } else if (permission === 'default') {
           // Chưa quyết định cho phép/chặn thông báo
-          setBannerType('PERMISSION_PROMPT');
+          if (!dismissedInSession) setBannerType('PERMISSION_PROMPT');
         } else if (permission === 'granted') {
           // Quyền đã cấp sẵn, tự động đăng ký/cập nhật ngầm mà không cần click
           setBannerType('NONE');
@@ -275,8 +276,12 @@ function PushNotificationManager({ children }: { children: React.ReactNode }) {
               chọn biểu tượng <strong>Chia sẻ (Share)</strong> <span className="inline-block px-1.5 py-0.5 bg-white border border-gray-300 rounded shadow-xs mx-0.5">📤</span> rồi chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong>.
             </span>
           </div>
-          <button 
-            onClick={() => setBannerType('NONE')} 
+          <button
+            type="button"
+            onClick={() => {
+              sessionStorage.setItem('hide_push_prompt_session', '1');
+              setBannerType('NONE');
+            }}
             className="text-amber-500 hover:text-amber-800 font-bold px-2 py-1 text-sm absolute right-2 top-1/2 -translate-y-1/2 transition-colors"
           >
             ✕
@@ -285,23 +290,28 @@ function PushNotificationManager({ children }: { children: React.ReactNode }) {
       )}
 
       {bannerType === 'PERMISSION_PROMPT' && (
-        <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-200 text-blue-900 px-4 py-3 relative flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm font-medium shadow-sm gap-2 transition-all duration-300">
-          <div className="flex items-center space-x-2 pr-6">
-            <span className="text-base animate-pulse">🔔</span>
-            <span>
+        <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-200 text-blue-900 px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm font-medium shadow-sm gap-2 transition-all duration-300">
+          <div className="flex items-start sm:items-center gap-2">
+            <span className="text-base animate-pulse shrink-0 mt-0.5 sm:mt-0">🔔</span>
+            <span className="leading-snug">
               Bạn chưa bật thông báo đẩy. Vui lòng cho phép nhận thông báo để không bỏ lỡ các đơn hàng mới được phân công.
             </span>
           </div>
-          <div className="flex items-center space-x-4 self-end sm:self-auto pr-6 sm:pr-0">
-            <button 
+          <div className="flex items-center gap-3 self-end sm:self-auto shrink-0">
+            <button
+              type="button"
               onClick={handleEnableNotifications}
-              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-3 py-1.5 rounded shadow-sm text-xs transition-all transform active:scale-95"
+              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-3.5 py-1.5 rounded-lg shadow-sm text-xs transition-all active:scale-95"
             >
               Bật ngay
             </button>
-            <button 
-              onClick={() => setBannerType('NONE')}
-              className="text-blue-500 hover:text-blue-800 text-xs transition-colors"
+            <button
+              type="button"
+              onClick={() => {
+                sessionStorage.setItem('hide_push_prompt_session', '1');
+                setBannerType('NONE');
+              }}
+              className="text-blue-600 hover:text-blue-800 font-medium px-2 py-1.5 text-xs transition-colors"
             >
               Để sau
             </button>
