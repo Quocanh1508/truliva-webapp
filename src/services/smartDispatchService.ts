@@ -4,7 +4,11 @@ import logger from '../utils/logger';
 import { normalizeProvince, getProvinceSearchVariants } from '../utils/provinces';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MODEL_TTL_MS = 3 * 60 * 1000; // Cache 3 phút cho ma trận lịch sử
+// Dữ liệu điều phối chuẩn bắt đầu từ 15/06/2026; chỉ học trong cửa sổ trượt tối đa 180 ngày gần nhất
+const DISPATCH_DATA_START_MS = Date.parse('2026-06-15T00:00:00+07:00');
+const MODEL_WINDOW_DAYS = 180;
 
 export function removeAccents(str: string): string {
   if (!str) return '';
@@ -290,6 +294,9 @@ async function getOrBuildDispatchModel(forceRefresh = false): Promise<CachedDisp
     return cachedModel;
   }
 
+  const nowMs = Date.now();
+  const trainingSince = new Date(Math.max(DISPATCH_DATA_START_MS, nowMs - MODEL_WINDOW_DAYS * DAY_MS));
+
   const [users, mainStations, orders, auditLogs] = await Promise.all([
     prisma.user.findMany({
       select: {
@@ -324,7 +331,8 @@ async function getOrBuildDispatchModel(forceRefresh = false): Promise<CachedDisp
     prisma.order.findMany({
       where: {
         assignedKtvId: { not: null },
-        adminStatus: { notIn: ['hủy đơn', 'đã ẩn'] }
+        adminStatus: { notIn: ['hủy đơn', 'đã ẩn'] },
+        createdAt: { gte: trainingSince }
       },
       select: {
         id: true,
@@ -347,7 +355,11 @@ async function getOrBuildDispatchModel(forceRefresh = false): Promise<CachedDisp
       }
     }),
     prisma.auditLog.findMany({
-      where: { entityType: 'Order', action: { in: ['assigned', 'updated'] } },
+      where: {
+        entityType: 'Order',
+        action: { in: ['assigned', 'updated'] },
+        createdAt: { gte: trainingSince }
+      },
       orderBy: { createdAt: 'asc' },
       select: { entityId: true, userId: true, changes: true }
     })
@@ -415,9 +427,6 @@ async function getOrBuildDispatchModel(forceRefresh = false): Promise<CachedDisp
   const byDeliveryZone = new Map<string, Map<string, BucketStat>>();
   const phoneHistory = new Map<string, Map<string, { count: number; cleanProv: string }>>();
 
-  const nowMs = Date.now();
-  const DAY_MS = 24 * 60 * 60 * 1000;
-
   for (const o of orders) {
     const ktvId = o.assignedKtvId;
     if (!ktvId || excludedUserIds.has(ktvId)) continue;
@@ -444,8 +453,8 @@ async function getOrBuildDispatchModel(forceRefresh = false): Promise<CachedDisp
 
     const wt = (o.workType || '').trim().toLowerCase();
     const ageDays = Math.max(0, (nowMs - new Date(o.createdAt).getTime()) / DAY_MS);
-    // Ưu tiên hành vi phân đơn gần đây (đội ngũ KTV hiện tại)
-    const recencyWeight = ageDays <= 60 ? 2.4 : ageDays <= 135 ? 1.5 : 1.0;
+    // Ưu tiên hành vi phân đơn gần đây trong cửa sổ trượt 180 ngày (giảm sâu quán tính đơn cũ > 3.5 tháng)
+    const recencyWeight = ageDays <= 45 ? 2.5 : ageDays <= 105 ? 1.5 : 0.8;
 
     if (loc.cleanProvince && loc.cleanProvince !== 'khong xac dinh') {
       if (loc.cleanCommune && wt) {
